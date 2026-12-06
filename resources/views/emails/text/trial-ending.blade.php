@@ -4,7 +4,7 @@
 
 {{ __('emails.trial_ending.greeting', ['name' => $user->name], $lang) }}
 
-{{ __('emails.trial_ending.intro', ['company' => $company->name, 'days' => $daysLeft], $lang) }}
+{{ trans_choice('emails.trial_ending.intro', $daysLeft, ['company' => $company->name, 'days' => $daysLeft], $lang) }}
 
 {{ __('emails.trial_ending.ends_on_label', [], $lang) }} {{ $endsOn }}
 

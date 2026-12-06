@@ -7,7 +7,7 @@
 
 <p style="{!! $s['p'] !!}">{{ __('emails.trial_ending.greeting', ['name' => $user->name], $lang) }}</p>
 
-<p style="{!! $s['p'] !!}">{{ __('emails.trial_ending.intro', ['company' => $company->name, 'days' => $daysLeft], $lang) }}</p>
+<p style="{!! $s['p'] !!}">{{ trans_choice('emails.trial_ending.intro', $daysLeft, ['company' => $company->name, 'days' => $daysLeft], $lang) }}</p>
 
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
     <tr>

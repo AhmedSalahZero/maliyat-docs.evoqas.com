@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\ActivityController as AdminActivityController;
 use App\Http\Controllers\Admin\CompanyController as AdminCompanyController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
+use App\Http\Controllers\App\ImportController;
 use App\Http\Controllers\App\CategoryController;
 use App\Http\Controllers\App\SaleDraftController;
 use App\Http\Controllers\App\PaymentChannelController;
@@ -86,6 +87,8 @@ Route::middleware(['auth', 'auth.session', 'verified', 'admin', 'no-duplicate'])
         Route::post('/companies', [AdminCompanyController::class, 'store'])->name('companies.store');
         Route::patch('/companies/{company}/toggle-active', [AdminCompanyController::class, 'toggleActive'])
             ->name('companies.toggle-active');
+        Route::patch('/companies/{company}/trial', [AdminCompanyController::class, 'updateTrial'])
+            ->name('companies.trial');
         Route::delete('/companies/{company}', [AdminCompanyController::class, 'destroy'])->name('companies.destroy');
 
         // Who is using the app, one row per person per day — see
@@ -104,6 +107,17 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
         Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
         // ── Lookups / quick-add (Customers, Vendors, Categories, Items) ──
+        // Excel import for the lists below — see ImportController.
+        // The duplicate-submit guard is off for the upload: it sees
+        // every uploaded file as the same body, and the controller
+        // already allows one import per list at a time.
+        Route::get('/imports/runs/{importRun}', [ImportController::class, 'show'])->name('imports.show');
+        Route::get('/imports/{entity}/template', [ImportController::class, 'template'])->name('imports.template');
+        Route::get('/imports/{entity}/latest', [ImportController::class, 'latest'])->name('imports.latest');
+        Route::post('/imports/{entity}', [ImportController::class, 'store'])
+            ->withoutMiddleware('no-duplicate')
+            ->name('imports.store');
+
         Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
         Route::patch('/customers/{customer}', [CustomerController::class, 'update'])->name('customers.update');

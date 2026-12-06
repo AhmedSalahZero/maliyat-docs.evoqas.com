@@ -99,6 +99,51 @@ function submit() {
     });
 }
 
+// ── Trial end date ───────────────────────────────────────────────
+// CompanyController::updateTrial. A date is the last full day the
+// company can sign in; "unlimited" clears the date (a paying company).
+const trialTarget = ref(null);
+
+function daysLeftLabel(company) {
+    const days = company.trial_days_left;
+    if (days === 0) return company.trial_ends_time ? `Ends today at ${company.trial_ends_time}` : 'Last day today';
+    if (days === 1) return '1 day left';
+    return `${days} days left`;
+}
+
+// A self-signup trial ends at the hour it started, not at midnight.
+function endsOn(company) {
+    return company.trial_ends_time ? `${company.trial_ends_at} ${company.trial_ends_time}` : company.trial_ends_at;
+}
+const trialForm = useForm({ trial_ends_at: '', unlimited: false });
+
+function todayLocal() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function openTrialSheet(company) {
+    trialTarget.value = company;
+    trialForm.clearErrors();
+    trialForm.unlimited = company.trial_ends_at === null;
+    trialForm.trial_ends_at = company.trial_ends_at && !company.trial_lapsed ? company.trial_ends_at : '';
+}
+
+function closeTrialSheet() {
+    trialTarget.value = null;
+}
+
+function submitTrial() {
+    if (!trialTarget.value || trialForm.processing) return;
+
+    trialForm
+        .transform((data) => (data.unlimited ? { unlimited: true } : { unlimited: false, trial_ends_at: data.trial_ends_at }))
+        .patch(route('admin.companies.trial', trialTarget.value.id), {
+            preserveScroll: true,
+            onSuccess: () => closeTrialSheet(),
+        });
+}
+
 function toggleActive(company) {
     if (!confirm(company.is_active ? `Deactivate ${company.name}?` : `Reactivate ${company.name}?`)) return;
     router.patch(route('admin.companies.toggle-active', company.id), {}, { preserveScroll: true });
@@ -126,6 +171,7 @@ function toggleActive(company) {
                             <th>Currency</th>
                             <th class="num">Users</th>
                             <th>Created</th>
+                            <th>Subscription ends</th>
                             <th>Status</th>
                             <th></th>
                         </tr>
@@ -140,6 +186,16 @@ function toggleActive(company) {
                             <td class="num">{{ company.users_count }}</td>
                             <td>{{ company.created_at }}</td>
                             <td>
+                                <span v-if="company.trial_ends_at === null" class="badge ok">No end date</span>
+                                <template v-else>
+                                    <span>{{ endsOn(company) }}</span>
+                                    <span v-if="company.trial_lapsed" class="badge warn adm-companies__lapsed">Ended</span>
+                                    <div v-else class="adm-companies__days-left" :class="{ 'adm-companies__days-left--soon': company.trial_days_left <= 7 }">
+                                        {{ daysLeftLabel(company) }}
+                                    </div>
+                                </template>
+                            </td>
+                            <td>
                                 <span class="badge" :class="company.is_active ? 'ok' : 'warn'">
                                     {{ company.is_active ? 'Active' : 'Inactive' }}
                                 </span>
@@ -148,6 +204,9 @@ function toggleActive(company) {
                                 <div style="display: flex; gap: 6px; justify-content: flex-end;">
                                     <button type="button" class="btn btn-ghost btn-sm" @click="usersTarget = company">
                                         Users
+                                    </button>
+                                    <button type="button" class="btn btn-ghost btn-sm" @click="openTrialSheet(company)">
+                                        Subscription
                                     </button>
                                     <button type="button" class="btn btn-ghost btn-sm" @click="toggleActive(company)">
                                         {{ company.is_active ? 'Deactivate' : 'Reactivate' }}
@@ -159,7 +218,7 @@ function toggleActive(company) {
                             </td>
                         </tr>
                         <tr v-if="props.companies.data.length === 0">
-                            <td colspan="6" class="adm-companies__empty">No companies yet.</td>
+                            <td colspan="7" class="adm-companies__empty">No companies yet.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -234,6 +293,46 @@ function toggleActive(company) {
                             <button type="button" class="btn btn-ghost" @click="showAddSheet = false">Cancel</button>
                             <button type="submit" class="btn btn-primary btn-block" :disabled="form.processing">
                                 {{ form.processing ? 'Creating…' : 'Create company' }}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </transition>
+
+        <!-- ── Subscription (trial_ends_at) sheet ────────────────────── -->
+        <transition name="fade-in">
+            <div v-if="trialTarget" class="modal-backdrop" @mousedown="pressedOnBackdrop = $event.target === $event.currentTarget" @click.self="pressedOnBackdrop && closeTrialSheet()">
+                <div class="modal-sheet slide-up adm-companies__sheet">
+                    <div class="modal-sheet__handle"></div>
+                    <h2 class="adm-companies__sheet-title">Subscription for {{ trialTarget.name }}</h2>
+
+                    <p class="adm-companies__hint">
+                        <template v-if="trialTarget.trial_ends_at === null">This company has no end date.</template>
+                        <template v-else-if="trialTarget.trial_lapsed">The subscription ended on {{ endsOn(trialTarget) }}. Its users can't sign in.</template>
+                        <template v-else>The subscription ends on {{ endsOn(trialTarget) }}.</template>
+                    </p>
+
+                    <form @submit.prevent="submitTrial">
+                        <label class="adm-companies__check">
+                            <input v-model="trialForm.unlimited" type="checkbox">
+                            No end date (paid)
+                        </label>
+
+                        <div v-if="!trialForm.unlimited" class="form-group">
+                            <label class="form-label">Last day of the subscription</label>
+                            <input v-model="trialForm.trial_ends_at" type="date" class="form-input" :min="todayLocal()" max="2037-12-31" required>
+                            <div v-if="trialForm.errors.trial_ends_at" class="form-error">{{ trialForm.errors.trial_ends_at }}</div>
+                        </div>
+
+                        <p v-if="!trialTarget.is_active" class="adm-companies__hint adm-companies__hint--warn">
+                            This company is deactivated. Its users can sign in again only after you reactivate it.
+                        </p>
+
+                        <div class="submit-row" style="display: flex; gap: 10px;">
+                            <button type="button" class="btn btn-ghost" @click="closeTrialSheet">Cancel</button>
+                            <button type="submit" class="btn btn-primary btn-block" :disabled="trialForm.processing">
+                                {{ trialForm.processing ? 'Saving…' : 'Save' }}
                             </button>
                         </div>
                     </form>
@@ -385,5 +484,11 @@ function toggleActive(company) {
 
 .adm-companies__sheet { max-width: 460px; margin: 0 auto; max-height: 88vh; overflow-y: auto; }
 .adm-companies__sheet--wide { max-width: 820px; }
+.adm-companies__lapsed { margin-inline-start: 6px; }
+.adm-companies__days-left { font-size: 12.5px; color: var(--color-text-secondary); margin-top: 2px; }
+.adm-companies__days-left--soon { color: var(--color-danger); }
+.adm-companies__hint { font-size: 13.5px; color: var(--color-text-secondary); line-height: 1.6; margin: 0 0 14px; }
+.adm-companies__hint--warn { color: var(--color-danger); }
+.adm-companies__check { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 14px; cursor: pointer; }
 .adm-companies__sheet-title { font-family: var(--font-heading); font-size: 17px; font-weight: 700; margin-bottom: 14px; }
 </style>

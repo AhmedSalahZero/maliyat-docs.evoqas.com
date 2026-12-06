@@ -43,7 +43,10 @@ class NotifyExpiringTrials extends Command
             ->where('is_active', true)
             ->whereNotNull('trial_ends_at')
             ->where('trial_ends_at', '>', now())
-            ->where('trial_ends_at', '<=', now()->addDays($windowDays))
+            // Counted in calendar days, like the in-app banner
+            // (Company::isExpiringSoon): the 07:00 run on the day the
+            // banner first shows reaches the same companies.
+            ->where('trial_ends_at', '<', now()->startOfDay()->addDays($windowDays + 1))
             ->where(function ($query) use ($repeatAfter) {
                 $query->whereNull('expiry_notified_at')
                     ->orWhere('expiry_notified_at', '<=', now()->subDays($repeatAfter));

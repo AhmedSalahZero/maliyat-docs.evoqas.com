@@ -35,7 +35,7 @@ class TrialEndingNotification extends Notification implements ShouldQueue
         $locale = $notifiable->language ?? app()->getLocale();
 
         return (new MailMessage)
-            ->subject(__('emails.trial_ending.subject', ['days' => $this->daysLeft], $locale))
+            ->subject(trans_choice('emails.trial_ending.subject', $this->daysLeft, ['days' => $this->daysLeft], $locale))
             ->view(['emails.trial-ending', 'emails.text.trial-ending'], [
                 'user'      => $notifiable,
                 'company'   => $this->company,

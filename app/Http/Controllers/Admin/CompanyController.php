@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreCompanyRequest;
+use App\Http\Requests\Admin\UpdateCompanyTrialRequest;
 use App\Models\Category;
 use App\Models\Company;
 use App\Models\Custody;
@@ -17,6 +18,7 @@ use App\Models\SalesChannel;
 use App\Models\User;
 use App\Services\JournalService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
@@ -57,6 +59,14 @@ class CompanyController extends Controller
                 'name_ar'    => $company->name_ar,
                 'currency'   => $company->currency,
                 'is_active'  => $company->is_active,
+                'trial_ends_at' => $company->trial_ends_at?->toDateString(),
+                'trial_lapsed'  => $company->hasLapsed(),
+                'trial_days_left' => $company->daysUntilExpiry(),
+                // Set only when access stops before the end of that day
+                // (a self-signup trial ends at the hour it started).
+                'trial_ends_time' => $company->trial_ends_at && $company->trial_ends_at->format('H:i:s') !== '23:59:59'
+                    ? $company->trial_ends_at->format('H:i')
+                    : null,
                 'users_count'=> $company->users_count,
                 'created_at' => $company->created_at->toDateString(),
                 'users'      => $company->users->map(fn (User $user) => [
@@ -104,6 +114,35 @@ class CompanyController extends Controller
         SalesChannel::seedDefaults($company->id);
 
         return back()->with('success', 'Company created.');
+    }
+
+    /**
+     * Set the last day a company can use the app, or make it
+     * unlimited (null, how a paying company is marked).
+     *
+     * The date is the last FULL day of access, so it is stored as
+     * the end of that day in the app's time zone. Access comes back
+     * on the company's next request, because
+     * User::accessDenialReason() reads trial_ends_at live. The
+     * reminder flag is cleared so the expiry email can go out again
+     * before the new end, the same as Company::startTrial().
+     */
+    public function updateTrial(UpdateCompanyTrialRequest $request, Company $company): RedirectResponse
+    {
+        $data = $request->validated();
+
+        $endsAt = $request->boolean('unlimited')
+            ? null
+            : Carbon::parse($data['trial_ends_at'], config('app.timezone'))->endOfDay();
+
+        $company->forceFill([
+            'trial_ends_at'      => $endsAt,
+            'expiry_notified_at' => null,
+        ])->save();
+
+        return back()->with('success', $endsAt
+            ? "Access for {$company->name} now runs until {$endsAt->toDateString()}."
+            : "{$company->name} no longer has an end date.");
     }
 
     public function toggleActive(Company $company): RedirectResponse

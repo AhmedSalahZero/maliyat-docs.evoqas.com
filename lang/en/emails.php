@@ -39,14 +39,14 @@ return [
 
     // ── Free trial ending ─────────────────────────────────────────
     'trial_ending' => [
-        'subject'       => 'Your Maliyat Docs trial ends in :days days',
-        'heading'       => 'Your free trial is ending soon',
+        'subject'       => '{0} Your Maliyat Docs subscription ends today|{1} Your Maliyat Docs subscription ends in 1 day|[2,*] Your Maliyat Docs subscription ends in :days days',
+        'heading'       => 'Your subscription is ending soon',
         'greeting'      => 'Hi :name,',
-        'intro'         => 'The free trial for :company ends in :days days.',
-        'ends_on_label' => 'Access stops on this date',
-        'what_happens'  => 'After that date nobody on your team will be able to sign in, but none of your records are deleted — everything is waiting for you the moment the account is renewed.',
+        'intro'         => '{0} The subscription for :company ends today.|{1} The subscription for :company ends in 1 day.|[2,*] The subscription for :company ends in :days days.',
+        'ends_on_label' => 'Last day you can sign in',
+        'what_happens'  => 'After that day nobody on your team will be able to sign in. None of your records are deleted, and everything will be waiting for you once the account is renewed.',
         'how_to_renew'  => 'To keep working without a break, contact us before that date to renew.',
-        'closing'       => 'Thanks for trying Maliyat Docs.',
+        'closing'       => 'Thanks for using Maliyat Docs.',
     ],
 
     // ── Shared layout ─────────────────────────────────────────────

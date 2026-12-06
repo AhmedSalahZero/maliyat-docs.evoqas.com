@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\User;
 use App\Notifications\TrialEndingNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -261,5 +262,51 @@ class TrialSubscriptionTest extends TestCase
 
         $this->assertFalse($company->hasLapsed());
         $this->assertNull($company->expiry_notified_at, 'A renewed company should be eligible for warnings again.');
+    }
+
+    public function test_the_first_email_goes_out_the_morning_the_banner_starts(): void
+    {
+        // The banner shows from 7 days left (Company::isExpiringSoon,
+        // counted in calendar days). The 07:00 run must reach the same
+        // companies, not only those ending within 7 x 24 hours.
+        Notification::fake();
+        Carbon::setTestNow(Carbon::parse('2026-12-06 07:00:00', config('app.timezone')));
+
+        $sevenDays = Company::factory()->create(['trial_ends_at' => Carbon::parse('2026-12-13 23:59:59', config('app.timezone'))]);
+        $eightDays = Company::factory()->create(['trial_ends_at' => Carbon::parse('2026-12-14 00:30:00', config('app.timezone'))]);
+        $inWindow  = User::factory()->companyAdmin($sevenDays)->create();
+        $tooEarly  = User::factory()->companyAdmin($eightDays)->create();
+
+        $this->assertSame(7, $sevenDays->daysUntilExpiry());
+        $this->assertTrue($sevenDays->isExpiringSoon());
+        $this->assertFalse($eightDays->isExpiringSoon());
+
+        Artisan::call('subscriptions:notify-expiring');
+
+        Notification::assertSentTo($inWindow, TrialEndingNotification::class);
+        Notification::assertNotSentTo($tooEarly, TrialEndingNotification::class);
+    }
+
+    public function test_the_email_counts_days_in_words_that_read_right(): void
+    {
+        $company = Company::factory()->create(['trial_ends_at' => now()->endOfDay()]);
+
+        $expected = [
+            'en' => [0 => 'ends today', 1 => 'ends in 1 day', 2 => 'ends in 2 days', 6 => 'ends in 6 days'],
+            'ar' => [0 => 'اليوم', 1 => 'خلال يوم واحد', 2 => 'خلال يومين', 6 => 'خلال 6 أيام'],
+        ];
+
+        foreach ($expected as $language => $cases) {
+            $admin = User::factory()->companyAdmin($company)->create(['language' => $language]);
+
+            foreach ($cases as $days => $phrase) {
+                $mail = (new TrialEndingNotification($company, $days))->toMail($admin);
+                $body = $mail->render();
+
+                $this->assertStringContainsString($phrase, $mail->subject, "{$language} {$days} subject");
+                $this->assertStringContainsString($phrase, $body, "{$language} {$days} body");
+                $this->assertDoesNotMatchRegularExpression('/\b0 (days|أيام)|\b1 (days|أيام)|\b2 أيام/u', $mail->subject.' '.$body, "{$language} {$days}");
+            }
+        }
     }
 }

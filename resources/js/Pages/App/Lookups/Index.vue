@@ -23,6 +23,7 @@ import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import FormInstructions from '@/Components/App/FormInstructions.vue';
 import ConfirmDialog from '@/Components/App/ConfirmDialog.vue';
+import ImportExcelDialog from '@/Components/App/ImportExcelDialog.vue';
 import { useAppTranslations } from '@/composables/useAppTranslations';
 import { useBusinessType } from '@/composables/useBusinessType';
 
@@ -144,6 +145,10 @@ function sendSave(confirmUnitChange) {
     });
 }
 
+// ── Excel import (ImportExcelDialog / ImportController) ──────────
+const importOpen = ref(false);
+const categoriesImportOpen = ref(false);
+
 // ── Add new (Customers / Vendors / Items) ───────────────────────
 const addingNew = ref(false);
 
@@ -215,6 +220,8 @@ function createRow() {
 // from whichever tab the user was just on, rather than carrying it
 // across silently.
 watch(() => props.tab, () => {
+    importOpen.value = false;
+    categoriesImportOpen.value = false;
     cancelEdit();
     cancelAddNew();
     cancelAddCategory();
@@ -311,9 +318,16 @@ function paginationLabel(label) {
             </Link>
         </nav>
 
-        <button v-if="!addingNew" type="button" class="addline-btn" @click="startAddNew">
-            {{ t('lookup_add_new') }}
-        </button>
+        <ImportExcelDialog v-model:open="importOpen" :entity="props.tab" />
+
+        <div v-if="!addingNew" class="lookup-toolbar">
+            <button type="button" class="addline-btn" @click="startAddNew">
+                {{ t('lookup_add_new') }}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" @click="importOpen = true">
+                {{ t('import_btn') }}
+            </button>
+        </div>
 
         <div class="report-table-wrap card card--primary">
             <table class="report-table">
@@ -495,9 +509,16 @@ function paginationLabel(label) {
         <div v-if="isItems" class="report-table-wrap card card--out">
             <h3 class="sub">{{ t('lookup_categories') }}</h3>
 
-            <button v-if="!addingCategory" type="button" class="addline-btn" @click="startAddCategory">
-                {{ t('lookup_add_new') }}
-            </button>
+            <ImportExcelDialog v-model:open="categoriesImportOpen" entity="categories" />
+
+            <div v-if="!addingCategory" class="lookup-toolbar">
+                <button type="button" class="addline-btn" @click="startAddCategory">
+                    {{ t('lookup_add_new') }}
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" @click="categoriesImportOpen = true">
+                    {{ t('import_btn') }}
+                </button>
+            </div>
 
             <table class="report-table">
                 <thead>
@@ -615,6 +636,13 @@ function paginationLabel(label) {
 }
 
 .lookup-name { font-weight: 600; }
+
+.lookup-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
 
 .lookup-edit {
     display: flex;
