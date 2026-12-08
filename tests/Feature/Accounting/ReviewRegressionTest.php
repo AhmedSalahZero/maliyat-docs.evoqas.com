@@ -104,7 +104,7 @@ class ReviewRegressionTest extends TestCase
 
         $this->post('/app/expenses', $this->cashRent(5000, '2026-11-05'));
 
-        $this->assertSame(__('errors.cash_not_enough', ['date' => '2026-11-05', 'available' => '1,000.00']), session('error'));
+        $this->assertSame('There is not enough money in the cash box: it would be below zero on 2026-11-05. The most you can pay from the cash box on that date is 1,000.00. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).', session('error'));
     }
 
     /** Round 3, H1: the number is the most that can still be paid in cash on that date, not that day's balance. */
@@ -116,7 +116,7 @@ class ReviewRegressionTest extends TestCase
         $this->post('/app/expenses', ['category_id' => $this->expenseCategory('Office Supplies')->id] + $this->cashRent(7000, '2026-11-10'));
 
         $this->assertSame(
-            'There is not enough cash in the cash box: it would be below zero on 2026-11-10. The most you can pay in cash on that date is 500.00. Pay from the bank, or lower the amount.',
+            'There is not enough money in the cash box: it would be below zero on 2026-11-10. The most you can pay from the cash box on that date is 500.00. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).',
             session('error'),
         );
     }
@@ -129,7 +129,7 @@ class ReviewRegressionTest extends TestCase
 
         $this->post('/app/expenses', $this->cashRent(100, '2026-12-01'));
 
-        $this->assertSame(__('errors.cash_not_enough_empty', ['date' => '2026-12-01']), session('error'));
+        $this->assertSame('Nothing can be paid from the cash box on 2026-12-01, because its balance is zero or below on that day or later. To add money to the cash box, dated 2026-12-01 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).', session('error'));
         $this->assertStringNotContainsString('lower the amount', (string) session('error'));
     }
 
@@ -146,7 +146,7 @@ class ReviewRegressionTest extends TestCase
         ]]);
 
         $this->assertFalse((bool) $custody->fresh()->settled);
-        $this->assertSame(__('errors.cash_not_enough_edit', ['date' => '2026-11-10']), session('error'));
+        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-10. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).', session('error'));
     }
 
     public function test_refused_delete_names_the_day_the_cash_box_goes_below_zero(): void
@@ -156,7 +156,7 @@ class ReviewRegressionTest extends TestCase
         $this->delete("/app/payments/{$advance->id}");
 
         $this->assertNotNull(Payment::find($advance->id));
-        $this->assertSame(__('errors.cash_not_enough_delete', ['date' => '2026-11-05']), session('error'));
+        $this->assertSame('This cannot be deleted because the cash box would be below zero on 2026-11-05. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).', session('error'));
     }
 
     public function test_refused_receipt_edit_names_the_day_and_gives_no_pay_from_bank_advice(): void
@@ -166,7 +166,7 @@ class ReviewRegressionTest extends TestCase
         $this->patch("/app/payments/{$advance->id}", ['date' => '2026-11-01', 'amount' => 100, 'method' => 'cash']);
 
         $this->assertMoney(5000.00, (float) $advance->fresh()->amount);
-        $this->assertSame(__('errors.cash_not_enough_edit', ['date' => '2026-11-05']), session('error'));
+        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-05. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).', session('error'));
     }
 
     /** Decision 2026-12-08 (R2-1): a sale correction fixes a typing mistake on the sale's own date; money handed back today is a return. */
@@ -175,7 +175,7 @@ class ReviewRegressionTest extends TestCase
         $sale = $this->walkInCorrection(true);
 
         $this->assertMoney(2000.00, (float) $sale->amount, 'cash was 200 on 11-10');
-        $this->assertSame(__('errors.cash_not_enough_sale_edit', ['date' => '2026-11-10']), session('error'));
+        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-10. If the money was handed back to the customer today, record it with "Apply quantity return" instead of editing the sale. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).', session('error'));
     }
 
     public function test_walk_in_correction_goes_through_when_no_day_goes_below_zero(): void
@@ -207,7 +207,7 @@ class ReviewRegressionTest extends TestCase
 
         $this->assertMoney(5000.00, (float) $sale->fresh()->amount);
         $this->assertMoney(0.00, $this->gl('1000'));
-        $this->assertSame(__('errors.cash_not_enough_edit', ['date' => '2026-11-02']), session('error'));
+        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-02. To add money to the cash box, dated 2026-11-02 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).', session('error'));
     }
 
     public function test_walk_in_opening_balance_correction_goes_through_when_cash_allows(): void

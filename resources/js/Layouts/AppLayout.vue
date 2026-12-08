@@ -149,12 +149,24 @@ const flashType    = ref('success');
 
 let flashTimer = null;
 
+// A long message (a refusal that says how to fix it) stays long
+// enough to be read: about 60 ms a character, at most 30 seconds.
+const TOAST_MS_PER_CHAR = 60;
+const TOAST_MAX_MS      = 30000;
+
+// A tap closes the toast: a long one covers the bottom of a phone screen.
+function closeFlash() {
+    clearTimeout(flashTimer);
+    showFlash.value = false;
+}
+
 function showFlashToast(message, type = 'success', duration = 3500) {
     flashMessage.value = message;
     flashType.value    = type;
     showFlash.value    = true;
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => { showFlash.value = false; }, duration);
+    const readingTime = Math.min(TOAST_MAX_MS, String(message).length * TOAST_MS_PER_CHAR);
+    flashTimer = setTimeout(() => { showFlash.value = false; }, Math.max(duration, readingTime));
 }
 
 // Messages sent from anywhere in the app (see bootstrap.js — e.g. "a
@@ -363,7 +375,7 @@ watch(() => page.props.flash, (flash) => {
         <!-- ── Flash toast ─────────────────────────────────────── -->
         <div class="toast-stack">
             <transition name="toast">
-                <div v-if="showFlash" class="toast" :class="flashType">
+                <div v-if="showFlash" class="toast" :class="flashType" @click="closeFlash">
                     {{ flashMessage }}
                 </div>
             </transition>

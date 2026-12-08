@@ -119,6 +119,7 @@ class ExpensesAssetsCustodyOwnerTest extends TestCase
     /** Equipment: purchase, monthly depreciation, never past cost. */
     public function test_equipment_depreciation(): void
     {
+        $this->fundBank(200000, '2026-06-01');
         $this->ok('POST', '/app/equipment-purchases', [
             'vendor_id' => $this->vendor('Toyota Egypt')->id, 'category_id' => $this->equipmentCategory('Vehicle')->id,
             'name' => 'Delivery Van', 'qty' => 1, 'unit_price' => 380000, 'date' => '2026-06-15', 'mode' => 'now', 'method' => 'bank',
@@ -137,6 +138,7 @@ class ExpensesAssetsCustodyOwnerTest extends TestCase
     /** S14: renaming a van does not wipe its depreciation until tomorrow's catch-up. */
     public function test_editing_equipment_keeps_its_depreciation(): void
     {
+        $this->fundBank(200000, '2026-06-01');
         $this->ok('POST', '/app/equipment-purchases', [
             'vendor_id' => $this->vendor('Toyota Egypt')->id, 'category_id' => $this->equipmentCategory('Vehicle')->id,
             'name' => 'Delivery Van', 'qty' => 1, 'unit_price' => 380000, 'date' => '2026-06-15', 'mode' => 'now', 'method' => 'bank',

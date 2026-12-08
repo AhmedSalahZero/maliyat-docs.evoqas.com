@@ -33,7 +33,7 @@ class SaleReturnController extends Controller
 
     public function store(StoreSaleReturnRequest $request, Sale $sale): RedirectResponse
     {
-        // A refund paid in cash cannot take more than the cash box holds (audit F7).
+        // A refund cannot take more than the cash box or the bank holds (audit F7).
         $this->cash->run((int) $sale->company_id, fn () => $this->returns->record($sale, $request->validated()), 'refund_method');
 
         return back()->with('success', __('common.sale_return_recorded'));

@@ -67,6 +67,7 @@ class ProductionCycleTest extends TestCase
         $this->assertEqualsWithDelta(330, (float) $order->fresh()->unit_cost, 0.0001);
         $this->assertMoney(-2000.00, $this->gl('2200'));
 
+        $this->fundBank(2000, '2026-11-30');
         $this->ok('POST', '/app/expenses', [
             'vendor_id' => $this->vendor('Workers')->id, 'category_id' => $this->expenseCategory('Salaries')->id,
             'date' => '2026-11-30', 'amount' => 2000, 'is_production_labor' => true, 'mode' => 'now', 'method' => 'bank',

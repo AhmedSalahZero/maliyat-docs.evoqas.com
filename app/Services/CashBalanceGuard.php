@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Account;
 use App\Models\Company;
+use App\Models\OpeningBalance;
 use App\Support\FinancialRules;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -13,33 +14,40 @@ use Illuminate\Validation\ValidationException;
 //  Location: app/Services/CashBalanceGuard.php
 //
 //  The cash box (account 1000) can never hold less than nothing
-//  (audit F7). A bank account can go below zero (an overdraft), so
-//  account 1010 is not checked.
+//  (audit F7), and neither can the bank (account 1010: bank transfer,
+//  InstaPay, wallet and Visa all post there). The bank was allowed an
+//  overdraft until 2026-12-08, when that decision was reversed.
 //
 //  How: the change runs inside a transaction that first locks the
-//  company row, so two people paying cash at the same moment are
-//  checked one after the other (audit F8). Whatever the change posted
-//  to account 1000 is read back from the ledger, day by day, and the
-//  change is rolled back if it takes the cash box below zero on its
-//  own date or on any later day. Reading the change from the ledger
-//  makes the check the same for every screen, whatever the change
-//  was: a new payment, an edit that reverses and re-posts, a deleted
-//  receipt, a moved date.
+//  company row, so two people paying at the same moment are checked
+//  one after the other (audit F8). Whatever the change posted to each
+//  account is read back from the ledger, day by day, and the change
+//  is rolled back if it takes that account below zero on its own date
+//  or on any later day. Reading the change from the ledger makes the
+//  check the same for every screen, whatever the change was: a new
+//  payment, an edit that reverses and re-posts, a deleted receipt, a
+//  moved date. When both accounts break, the cash box is named.
 //
-//  Only a change that LOWERS the cash box can be refused. A change
-//  that adds cash, or moves a payment from cash to bank, always goes
-//  through, also in a company whose cash box is already negative.
+//  Only a change that LOWERS an account can be refused. A change that
+//  adds money always goes through, also in a company whose account is
+//  already negative.
+//
+//  The refusal ends with how money gets into that account: a customer
+//  collection, money from a partner, or (for a company admin, the only
+//  one who can enter it) the opening balance, while the company has not
+//  posted one. A posted opening balance is read-only, so it is not
+//  offered then, even for an account entered as zero.
 // ══════════════════════════════════════════════════════════════════
 class CashBalanceGuard
 {
     /**
-     * Run $work and refuse it if it leaves the cash box below zero.
+     * Run $work and refuse it if it leaves the cash box or the bank below zero.
      *
      * @template T
      *
      * @param  callable(): T  $work
      * @param  string  $field  The form field the refusal is shown on.
-     * @param  string  $message  Translation key of the refusal (deletes have their own).
+     * @param  string  $message  Translation key of the cash box refusal (deletes have their own); the bank's is the same key with bank_.
      * @return T
      *
      * @throws ValidationException
@@ -56,17 +64,12 @@ class CashBalanceGuard
 
             $result = $work();
 
-            if ($available = $this->shortfall($companyId, $lastLineBefore)) {
-                // No cash amount at all can be paid on that date: do not
-                // suggest lowering it.
-                if ($message === 'errors.cash_not_enough' && $available['available'] <= FinancialRules::AMOUNT_TOLERANCE) {
-                    $message = 'errors.cash_not_enough_empty';
+            foreach ([Account::CASH => 'cash', Account::BANK => 'bank'] as $code => $account) {
+                $available = $this->shortfall($companyId, $code, $lastLineBefore);
+
+                if ($available) {
+                    $this->refuse($companyId, $account, $available, $field, $message);
                 }
-
-                $text = __($message, ['date' => $available['date'], 'available' => number_format($available['available'], 2)]);
-                session()->flash('error', $text);
-
-                throw ValidationException::withMessages([$field => $text]);
             }
 
             return $result;
@@ -74,29 +77,62 @@ class CashBalanceGuard
     }
 
     /**
-     * Null when the cash box stays at or above zero (or the change did
+     * @param  array{date: string, available: float}  $available
+     *
+     * @throws ValidationException
+     */
+    private function refuse(int $companyId, string $account, array $available, string $field, string $message): never
+    {
+        // No amount at all can be paid on that date: do not suggest
+        // lowering it.
+        if ($message === 'errors.cash_not_enough' && $available['available'] <= FinancialRules::AMOUNT_TOLERANCE) {
+            $message = 'errors.cash_not_enough_empty';
+        }
+
+        // Callers name the cash box; the bank has the same keys.
+        if ($account === 'bank') {
+            $message = str_replace('errors.cash_', 'errors.bank_', $message);
+        }
+
+        $offerOpening = auth()->user()?->isCompanyAdmin() === true && ! $this->openingBalancePosted($companyId);
+        $ways = $offerOpening ? "errors.{$account}_ways_opening" : "errors.{$account}_ways";
+        $params = ['date' => $available['date'], 'available' => number_format($available['available'], 2)];
+        $text = __($message, $params).' '.__($ways, $params);
+
+        session()->flash('error', $text);
+
+        throw ValidationException::withMessages([$field => $text]);
+    }
+
+    private function openingBalancePosted(int $companyId): bool
+    {
+        return OpeningBalance::query()->where('company_id', $companyId)->first()?->isPosted() === true;
+    }
+
+    /**
+     * Null when the account stays at or above zero (or the change did
      * not lower it); otherwise the first day the change takes it below
-     * zero, and the most that can still be paid in cash on the change's
-     * first day: the lowest balance (not below zero) the box has from
+     * zero, and the most that can still be paid from it on the change's
+     * first day: the lowest balance (not below zero) the account has from
      * that day on, without the change.
      *
      * @return array{date: string, available: float}|null
      */
-    private function shortfall(int $companyId, int $lastLineBefore): ?array
+    private function shortfall(int $companyId, string $code, int $lastLineBefore): ?array
     {
-        $cashAccountId = DB::table('accounts')
+        $accountId = DB::table('accounts')
             ->where('company_id', $companyId)
-            ->where('code', Account::CASH)
+            ->where('code', $code)
             ->value('id');
 
-        if (! $cashAccountId) {
+        if (! $accountId) {
             return null;
         }
 
-        // What this change posted to the cash box, per day.
+        // What this change posted to the account, per day.
         $changeByDay = DB::table('journal_lines')
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-            ->where('journal_lines.account_id', $cashAccountId)
+            ->where('journal_lines.account_id', $accountId)
             ->where('journal_lines.id', '>', $lastLineBefore)
             ->groupBy('journal_entries.date')
             ->selectRaw('journal_entries.date as day, SUM(journal_lines.debit - journal_lines.credit) as net')
@@ -112,13 +148,13 @@ class CashBalanceGuard
 
         $before = (float) DB::table('journal_lines')
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-            ->where('journal_lines.account_id', $cashAccountId)
+            ->where('journal_lines.account_id', $accountId)
             ->where('journal_entries.date', '<', $from)
             ->sum(DB::raw('journal_lines.debit - journal_lines.credit'));
 
         $allByDay = DB::table('journal_lines')
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-            ->where('journal_lines.account_id', $cashAccountId)
+            ->where('journal_lines.account_id', $accountId)
             ->where('journal_entries.date', '>=', $from)
             ->groupBy('journal_entries.date')
             ->orderBy('journal_entries.date')
@@ -148,7 +184,7 @@ class CashBalanceGuard
             : ['date' => $firstNegativeDay, 'available' => max(0.0, (float) $lowestWithout)];
     }
 
-    /** The change's total effect on the cash box up to and including $day. */
+    /** The change's total effect on the account up to and including $day. */
     private function changeUpTo(\Illuminate\Support\Collection $changeByDay, string $day): float
     {
         return (float) $changeByDay->filter(fn ($v, $d) => $d <= $day)->sum();

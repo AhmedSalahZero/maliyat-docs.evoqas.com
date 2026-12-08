@@ -31,8 +31,8 @@ class ReturnsAndPaymentsTest extends TestCase
         $this->setUpCompany(['trading']);
         $this->oil      = $this->item('Cooking Oil 1L');
         $this->supplier = $this->vendor('Delta Supplies');
-        $this->buy($this->supplier, [['item_id' => $this->oil->id, 'qty' => 200, 'qty_per_uom' => 1, 'unit_price' => 50]], '2026-11-01', ['vat_rate' => 0, 'mode' => 'now', 'method' => 'bank']);
         $this->ok('POST', '/app/opening-balance', ['opening_date' => '2026-01-01', 'cash_amount' => 50000, 'bank_amount' => 100000]);
+        $this->buy($this->supplier, [['item_id' => $this->oil->id, 'qty' => 200, 'qty_per_uom' => 1, 'unit_price' => 50]], '2026-11-01', ['vat_rate' => 0, 'mode' => 'now', 'method' => 'bank']);
     }
 
     private function lineOf(Sale $sale): int

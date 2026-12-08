@@ -60,6 +60,27 @@ class RepairAuditFindingsTest extends TestCase
         $this->artisan('accounting:repair-audit-findings', $apply ? ['--apply' => true] : [])->assertExitCode(0);
     }
 
+    /** A bank already below zero is reported, like the cash box, and left as it is. */
+    public function test_a_negative_bank_is_reported_and_left_alone(): void
+    {
+        $this->overpaidSale();
+        // Old data: a bank payment that went through when an overdraft was still allowed.
+        $accounts = DB::table('accounts')->where('company_id', $this->company->id)->pluck('id', 'code');
+        $this->ok('POST', '/app/owner-transactions', [
+            'owner_id' => $this->owner()->id, 'direction' => 'in', 'category' => 'capital_injection',
+            'amount' => 3000, 'method' => 'bank', 'date' => '2026-09-03',
+        ]);
+        DB::table('journal_lines')->where('account_id', $accounts['1010'])->where('debit', 3000)->update(['debit' => 0, 'credit' => 3000]);
+        DB::table('journal_lines')->where('account_id', $accounts['3100'])->where('credit', 3000)->update(['debit' => 3000, 'credit' => 0]);
+        $this->assertMoney(-1815.00, $this->gl('1010'));
+
+        $this->repair(apply: true);
+
+        $log = json_decode(Storage::disk('local')->get(Storage::disk('local')->allFiles('repairs')[0]), true);
+        $this->assertEquals([['company_id' => $this->company->id, 'negative_bank' => -1815]], $log['left']);
+        $this->assertMoney(-1815.00, $this->gl('1010'), 'a named customer keeps the extra 5 as credit, so the bank does not move');
+    }
+
     public function test_dry_run_changes_nothing(): void
     {
         $this->overpaidSale();

@@ -72,7 +72,7 @@ class ProductionCostAndProfitTest extends TestCase
 
         app(JournalService::class)->seedChartOfAccounts($this->company);
         Category::seedDefaults($this->company->id);
-        $this->startWithCash();
+        $this->startWithCash(bank: 1000000);
 
         $this->actingAs($this->admin);
 

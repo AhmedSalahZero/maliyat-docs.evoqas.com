@@ -10,7 +10,8 @@ use Tests\TestCase;
 
 /**
  * F7: the cash box (1000) never goes below zero, whichever screen takes
- * the money out. The bank (1010) may (overdraft). Nile Star figures:
+ * the money out. Since 2026-12-08 the bank (1010) cannot either: see
+ * BankAndCashRefusalTest. Nile Star figures:
  * the company starts with 50,000 cash and 800,000 in the bank.
  */
 class CashBoxTest extends TestCase
@@ -62,10 +63,11 @@ class CashBoxTest extends TestCase
         $this->assertMoney(0.00, $this->gl('1000'));
     }
 
-    public function test_bank_can_go_below_zero(): void
+    /** The overdraft allowed on 2026-12-07 was withdrawn on 2026-12-08. */
+    public function test_bank_cannot_go_below_zero(): void
     {
-        $this->ok('POST', '/app/expenses', $this->rent(900000, '2026-11-15', 'bank'));
-        $this->assertMoney(-100000.00, $this->gl('1010'));
+        $this->assertTrue($this->wasRefused('POST', '/app/expenses', $this->rent(900000, '2026-11-15', 'bank')));
+        $this->assertMoney(800000.00, $this->gl('1010'));
     }
 
     /** Back-dated: the cash was there on 1 November, but it was spent on 10 November. */

@@ -29,8 +29,9 @@ use Illuminate\Support\Facades\Storage;
 //       the same code the Sales screen now uses.
 //
 //  Reported only, left as they are by decision (2026-12-08):
-//    - a cash box below zero: the real payment method of the old
-//      payments is not known, so only the company can correct them;
+//    - a cash box or a bank below zero: the real payment method of
+//      the old payments is not known, so only the company can correct
+//      them;
 //    - sales whose posted cost is a cent away from their lines (F13),
 //      and production runs whose material cost is a cent away from
 //      their lines (F14).
@@ -123,14 +124,18 @@ class RepairAuditFindings extends Command
     {
         $left = [];
 
-        $cash = round((float) DB::table('journal_lines')
-            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
-            ->where('accounts.company_id', $companyId)
-            ->where('accounts.code', Account::CASH)
-            ->sum(DB::raw('journal_lines.debit - journal_lines.credit')), 2);
+        // Neither the cash box nor the bank may be below zero from now on;
+        // money already missing is for the company to explain, not for a repair.
+        foreach ([Account::CASH => 'negative_cash_box', Account::BANK => 'negative_bank'] as $code => $label) {
+            $balance = round((float) DB::table('journal_lines')
+                ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+                ->where('accounts.company_id', $companyId)
+                ->where('accounts.code', $code)
+                ->sum(DB::raw('journal_lines.debit - journal_lines.credit')), 2);
 
-        if ($cash < -FinancialRules::AMOUNT_TOLERANCE) {
-            $left['negative_cash_box'] = $cash;
+            if ($balance < -FinancialRules::AMOUNT_TOLERANCE) {
+                $left[$label] = $balance;
+            }
         }
 
         $salesOffByCents = DB::select(

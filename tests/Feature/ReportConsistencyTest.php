@@ -113,6 +113,18 @@ class ReportConsistencyTest extends TestCase
 
     private function tradeForAMonth(): void
     {
+        // The owner puts 600 in the bank, enough for the 600 bank payment
+        // below on its own (Beta's 200 may be deleted): the bank cannot
+        // go below zero.
+        $this->submit('/app/owner-transactions', [
+            'owner_id'  => \App\Models\Owner::create(['company_id' => $this->company->id, 'name' => 'Owner'])->id,
+            'direction' => 'in',
+            'category'  => 'capital_injection',
+            'amount'    => 600,
+            'method'    => 'bank',
+            'date'      => '2026-03-01',
+        ]);
+
         // Bought 100 widgets at 10 — 1,000 owed to the supplier.
         $this->submit('/app/inventory-purchases', [
             'vendor_id' => $this->supplier->id,
@@ -231,8 +243,8 @@ class ReportConsistencyTest extends TestCase
         // and closing is the whole month.
         $this->assertEquals(0.00, $trialBalance['total_opening_debit']);
         $this->assertEquals(0.00, $trialBalance['total_opening_credit']);
-        $this->assertEquals(7050.00, $trialBalance['total_closing_debit']);
-        $this->assertEquals(7050.00, $trialBalance['total_closing_credit']);
+        $this->assertEquals(7250.00, $trialBalance['total_closing_debit']);
+        $this->assertEquals(7250.00, $trialBalance['total_closing_credit']);
     }
 
     // ── Each identity, with the figure worked out by hand ────────
@@ -272,7 +284,7 @@ class ReportConsistencyTest extends TestCase
     {
         $cashFlow = $this->reports()->cashFlow('2026-03-01', '2026-03-31');
 
-        $this->assertEquals(1000.00, $cashFlow['cash_in']);
+        $this->assertEquals(1600.00, $cashFlow['cash_in']);
         $this->assertEquals(1300.00, $cashFlow['cash_out']);
 
         $this->assertEquals(

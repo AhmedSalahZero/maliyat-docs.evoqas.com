@@ -134,6 +134,18 @@ trait AccountingScenario
             || ($session && ($session->has('errors') || $session->has('error')));
     }
 
+    /**
+     * The bank cannot go below zero, so a test that pays by bank and
+     * has no opening bank balance gets the money from a partner first.
+     */
+    protected function fundBank(float $amount, string $date): void
+    {
+        $this->ok('POST', '/app/owner-transactions', [
+            'owner_id' => $this->owner('Bank Funding Partner')->id, 'direction' => 'in', 'category' => 'capital_injection',
+            'amount' => $amount, 'method' => 'bank', 'date' => $date,
+        ]);
+    }
+
     protected function lastId(string $table): int
     {
         return (int) DB::table($table)->where('company_id', $this->company->id)->max('id');

@@ -253,6 +253,7 @@ class SalesCycleTest extends TestCase
     {
         $item = $this->item('Cooking Oil 1L');
         $purchase = $this->buy($this->vendor(), [['item_id' => $item->id, 'qty' => 10, 'qty_per_uom' => 1, 'unit_price' => 52.40]], '2026-11-10', ['vat_rate' => 0]);
+        $this->fundBank(100, '2026-11-01');
 
         $this->assertTrue($this->wasRefused('POST', '/app/payments/pay', [
             'payable_type' => 'inventory_purchase', 'payable_id' => $purchase, 'date' => '2026-11-09', 'amount' => 100, 'method' => 'bank',
