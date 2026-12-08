@@ -9,6 +9,7 @@ use App\Http\Requests\App\UpdateProductionOrderRequest;
 use App\Models\Category;
 use App\Models\Item;
 use App\Models\ProductionOrder;
+use App\Services\CompanyLock;
 use App\Services\ProductionOrderService;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
@@ -29,6 +30,7 @@ class ProductionOrderController extends Controller
 {
     public function __construct(
         private readonly ProductionOrderService $productionOrders,
+        private readonly CompanyLock $companyLock,
     ) {}
 
     public function index(): Response
@@ -82,7 +84,12 @@ class ProductionOrderController extends Controller
 
     public function store(StoreProductionOrderRequest $request): RedirectResponse
     {
-        $this->productionOrders->create($request->validated());
+        // The raw-material check again, under the lock: a sale or
+        // another run taking the same stock at once (audit F8).
+        $this->companyLock->run(auth()->user()->company_id, function () use ($request) {
+            $request->revalidateUnderLock();
+            $this->productionOrders->create($request->validated());
+        });
 
         return back()->with('success', 'Production order recorded.');
     }
@@ -98,7 +105,10 @@ class ProductionOrderController extends Controller
      */
     public function update(UpdateProductionOrderRequest $request, ProductionOrder $productionOrder): RedirectResponse
     {
-        $this->productionOrders->update($productionOrder, $request->validated());
+        $this->companyLock->run((int) $productionOrder->company_id, function () use ($request, $productionOrder) {
+            $request->revalidateUnderLock();
+            $this->productionOrders->update($productionOrder, $request->validated());
+        });
 
         return back()->with('success', 'Production order updated.');
     }
@@ -112,16 +122,22 @@ class ProductionOrderController extends Controller
         // (see App\Services\StockTimeline). The raw materials going
         // back into stock can never cause that, so only the product
         // is checked.
-        $problem = app(\App\Services\StockTimeline::class)->removalProblem([
-            (int) $productionOrder->item_id => [[$productionOrder->date->toDateString(), -(float) $productionOrder->qty_produced]],
-        ]);
+        // Checked under the lock, so a sale of the product saved at
+        // the same moment is counted (audit F8).
+        return $this->companyLock->run((int) $productionOrder->company_id, function () use ($productionOrder) {
+            $productionOrder->refresh();
 
-        if ($problem) {
-            return back()->with('error', $problem);
-        }
+            $problem = app(\App\Services\StockTimeline::class)->removalProblem([
+                (int) $productionOrder->item_id => [[$productionOrder->date->toDateString(), -(float) $productionOrder->qty_produced]],
+            ]);
 
-        $this->productionOrders->delete($productionOrder);
+            if ($problem) {
+                return back()->with('error', $problem);
+            }
 
-        return back()->with('success', 'Production order deleted.');
+            $this->productionOrders->delete($productionOrder);
+
+            return back()->with('success', 'Production order deleted.');
+        });
     }
 }

@@ -51,13 +51,13 @@ final class LineTax
         foreach (array_values($lines) as $line) {
             $line = is_array($line) ? $line : [];
 
-            $net = round((float) ($line['qty'] ?? 0) * (float) ($line['unit_price'] ?? 0), 2);
+            $net = FinancialRules::money((float) ($line['qty'] ?? 0) * (float) ($line['unit_price'] ?? 0));
 
             $vatRate = self::rate($line['vat_rate'] ?? null, $fallbackVatRate);
             $whRate  = self::rate($line['withholding_rate'] ?? null, 0.0);
 
-            $lineVat = round($net * $vatRate / 100, 2);
-            $lineWh  = round($net * $whRate / 100, 2);
+            $lineVat = FinancialRules::money($net * $vatRate / 100);
+            $lineWh  = FinancialRules::money($net * $whRate / 100);
 
             $out[] = [
                 'line_total'         => $net,

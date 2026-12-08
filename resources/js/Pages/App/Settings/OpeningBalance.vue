@@ -94,6 +94,13 @@ function removeRow(list, idx) {
 // lines. The screen used to add up the unrounded lines, so two lines of
 // 2.88 could show a total of 5.75 instead of 5.76.
 const r2 = (n) => Math.round((Number(n) + 1e-9) * 100) / 100;
+// Opening stock is counted in the item's base unit (piece, kg). For an
+// item bought by the carton, say so next to the row, so 10 cartons of
+// 24 are entered as 240 pieces at the cost of one piece.
+const packagedItem = (row) => {
+    const item = itemList.value.find((i) => i.id === row.item_id);
+    return item && Number(item.qty_per_uom) > 1 && item.base_unit_name ? item : null;
+};
 const inventoryLineTotal = (row) => r2((Number(row.qty) || 0) * (Number(row.unit_price) || 0));
 const inventoryTotal = computed(() => r2(form.inventory.reduce((sum, row) => sum + inventoryLineTotal(row), 0)));
 
@@ -293,6 +300,9 @@ function doReset() {
                         <div class="ob-row-linetotal">
                             <span class="ob-line-total">{{ currency }} {{ money(inventoryLineTotal(row)) }}</span>
                         </div>
+                        <p v-if="packagedItem(row)" class="ob-unit-hint">
+                            {{ t('ob_qty_per_base_unit', { unit: packagedItem(row).base_unit_name, pack: packagedItem(row).uom }) }}
+                        </p>
                     </div>
                     <button type="button" class="btn btn-ghost btn-sm" @click="addRow(form.inventory, { item_id: null, qty: null, unit_price: null })">
                         + {{ t('ob_add_item') }}
@@ -363,6 +373,7 @@ function doReset() {
 .ob-subtitle { color: var(--color-text-muted); font-size: 13.5px; margin: -12px 0 18px; }
 .ob-section { margin-bottom: 16px; }
 .ob-help { font-size: 12.5px; color: var(--color-text-muted); margin: -4px 0 12px; }
+.ob-unit-hint { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--color-text-muted); }
 
 /* Default: stacked layout (name/product on its own full-width row,
    amount — or qty + cost — on the row below). This is what fixes the
@@ -440,6 +451,7 @@ function doReset() {
 
     .ob-row--inventory {
         flex-direction: row;
+        flex-wrap: wrap;
         align-items: center;
         border-bottom: none;
         padding-bottom: 0;

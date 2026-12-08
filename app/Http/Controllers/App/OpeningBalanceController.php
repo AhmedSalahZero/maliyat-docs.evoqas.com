@@ -8,6 +8,7 @@ use App\Models\Category;
 use App\Models\Customer;
 use App\Models\Item;
 use App\Models\Vendor;
+use App\Services\CompanyLock;
 use App\Services\OpeningBalanceService;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
@@ -25,7 +26,10 @@ use Inertia\Response;
 // ══════════════════════════════════════════════════════════════════
 class OpeningBalanceController extends Controller
 {
-    public function __construct(private readonly OpeningBalanceService $openingBalances) {}
+    public function __construct(
+        private readonly OpeningBalanceService $openingBalances,
+        private readonly CompanyLock $companyLock,
+    ) {}
 
     public function index(): Response
     {
@@ -65,12 +69,25 @@ class OpeningBalanceController extends Controller
         // either — see resetStockProblem().
         $companyId = auth()->user()->company_id;
 
-        if ($problem = $this->openingBalances->resetPaymentProblem($companyId)
-            ?? $this->openingBalances->resetStockProblem($companyId)) {
+        // Checked under the company lock, so a payment or a sale saved at
+        // the same moment is counted (audit F8). The cash box is NOT
+        // checked: a reset is the first half of correcting the opening
+        // figures, and it is the only way to correct the opening cash, so
+        // it must stay possible after cash was spent (decision 2026-12-08).
+        $problem = $this->companyLock->run($companyId, function () use ($companyId) {
+            $problem = $this->openingBalances->resetPaymentProblem($companyId)
+                ?? $this->openingBalances->resetStockProblem($companyId);
+
+            if ($problem === null) {
+                $this->openingBalances->reset($companyId);
+            }
+
+            return $problem;
+        });
+
+        if ($problem !== null) {
             return back()->with('error', $problem);
         }
-
-        $this->openingBalances->reset(auth()->user()->company_id);
 
         return redirect()
             ->route('app.opening-balance.index')

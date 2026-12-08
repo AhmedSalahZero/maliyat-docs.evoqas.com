@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\App;
 
+use App\Http\Requests\Concerns\GuardsDocumentDate;
 use App\Http\Requests\Concerns\GuardsDocumentTotal;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
@@ -9,7 +10,7 @@ use Illuminate\Validation\Rule;
 
 class UpdateEquipmentPurchaseRequest extends FormRequest
 {
-    use GuardsDocumentTotal;
+    use GuardsDocumentDate, GuardsDocumentTotal;
 
     public function authorize(): bool
     {
@@ -51,10 +52,11 @@ class UpdateEquipmentPurchaseRequest extends FormRequest
                 return;
             }
 
-            $total = round((float) ($this->input('qty') ?: 1) * (float) $this->input('unit_price', 0), 2);
+            $total = FinancialRules::money((float) ($this->input('qty') ?: 1) * (float) $this->input('unit_price', 0));
 
             $this->rejectTotalAboveCeiling($validator, $total, 'unit_price');
             $this->rejectAmountNowAboveTotal($validator, $total);
+            $this->rejectDateAfterPayments($validator, $this->route('equipmentPurchase'));
         });
     }
 }

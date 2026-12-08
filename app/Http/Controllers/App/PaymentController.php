@@ -12,6 +12,8 @@ use App\Models\InventoryPurchase;
 use App\Models\Payment;
 use App\Models\PaymentChannel;
 use App\Models\Sale;
+use App\Services\CashBalanceGuard;
+use App\Services\CompanyLock;
 use App\Services\CustomerCreditService;
 use App\Services\JournalService;
 use App\Support\FinancialRules;
@@ -47,6 +49,8 @@ class PaymentController extends Controller
 {
     public function __construct(
         private readonly JournalService $journal,
+        private readonly CashBalanceGuard $cash,
+        private readonly CompanyLock $companyLock,
     ) {}
 
     /**
@@ -168,6 +172,10 @@ class PaymentController extends Controller
             // Expense rows and DO stay: that money really is owed.
             if ($type !== 'expense') {
                 $query->where("{$table}.is_opening_balance", false);
+            } else {
+                // A future recurring occurrence is not a bill yet: it
+                // cannot be paid before it is booked (audit F10).
+                $query->booked();
             }
 
             if ($search !== '') {
@@ -240,7 +248,12 @@ class PaymentController extends Controller
             // Paid from the customer's existing credit: no money
             // moves, the credit settles the invoice (audit 4.6).
             if (! empty($data['use_credit'])) {
-                DB::transaction(function () use ($sale, $data) {
+                $this->companyLock->run((int) $sale->company_id, function () use ($request, $sale, $data) {
+                    // Checked again under the lock: two invoices paid
+                    // from the same credit at once (audit F8).
+                    $request->revalidateUnderLock();
+                    $sale->refresh();
+
                     $payment = $sale->payments()->create([
                         'company_id' => $sale->company_id,
                         'date'       => $data['date'],
@@ -256,7 +269,12 @@ class PaymentController extends Controller
                 return back()->with('success', 'Invoice paid from customer credit.');
             }
 
-            DB::transaction(function () use ($sale, $data) {
+            $this->companyLock->run((int) $sale->company_id, function () use ($request, $sale, $data) {
+                // Checked again under the lock: two people recording the
+                // same receipt at once (audit F8).
+                $request->revalidateUnderLock();
+                $sale->refresh();
+
                 // Customer paid more than the invoice: settle the
                 // invoice, keep the rest as their credit — a liability,
                 // never revenue (audit finding 4.6).
@@ -346,7 +364,12 @@ class PaymentController extends Controller
         if ($payableModel && ! empty($data['payable_id'])) {
             $payable = $payableModel::findOrFail($data['payable_id']);
 
-            DB::transaction(function () use ($payable, $data) {
+            $this->cash->run(auth()->user()->company_id, function () use ($request, $payable, $data) {
+                // Checked again under the lock: the same bill paid twice
+                // at once (audit F8).
+                $request->revalidateUnderLock();
+                $payable->refresh();
+
                 $payment = $payable->payments()->create([
                     'company_id' => $payable->company_id,
                     'date'       => $data['date'],
@@ -362,7 +385,7 @@ class PaymentController extends Controller
             return back()->with('success', 'Payment recorded against bill.');
         }
 
-        DB::transaction(function () use ($data) {
+        $this->cash->run(auth()->user()->company_id, function () use ($data) {
             $payment = Payment::create([
                 'company_id'   => auth()->user()->company_id,
                 'payable_type' => null,
@@ -417,15 +440,16 @@ class PaymentController extends Controller
             return back()->with('error', __('errors.credit_payment_not_editable'));
         }
 
-        if ($payment->is_customer_credit && $payment->customer_id) {
-            $alreadyUsed = round((float) $payment->amount - app(CustomerCreditService::class)->available((int) $payment->customer_id), 2);
-
-            if ((float) $data['amount'] < $alreadyUsed - FinancialRules::AMOUNT_TOLERANCE) {
-                return back()->with('error', __('errors.credit_already_used', ['used' => number_format($alreadyUsed, 2)]));
+        $refusal = $this->cash->run(auth()->user()->company_id, function () use ($request, $payment, $data) {
+            // Checked under the lock, so credit spent at the same moment
+            // is counted (audit F8).
+            if ($problem = $this->creditUsedProblem($payment, (float) $data['amount'])) {
+                return $problem;
             }
-        }
 
-        DB::transaction(function () use ($payment, $data) {
+            // Checked again under the lock (audit F8).
+            $request->revalidateUnderLock();
+
             $this->journal->reverseEntriesFor($payment);
 
             $payment->update([
@@ -436,7 +460,13 @@ class PaymentController extends Controller
             ]);
 
             $this->repost($payment->fresh());
-        });
+
+            return null;
+        }, 'amount', 'errors.cash_not_enough_edit');
+
+        if ($refusal !== null) {
+            return back()->with('error', $refusal);
+        }
 
         return back()->with('success', 'Payment updated.');
     }
@@ -495,20 +525,15 @@ class PaymentController extends Controller
             return $blocked;
         }
 
-        // A customer credit that has already been used against their
-        // invoices cannot simply vanish (audit finding 4.6) — remove
-        // the invoice payments that used it first.
-        if ($payment->is_customer_credit && $payment->customer_id) {
-            $available = app(CustomerCreditService::class)->available((int) $payment->customer_id);
-
-            if ((float) $payment->amount > $available + FinancialRules::AMOUNT_TOLERANCE) {
-                return back()->with('error', __('errors.credit_already_used', [
-                    'used' => number_format(round((float) $payment->amount - $available, 2), 2),
-                ]));
+        $refusal = $this->cash->run(auth()->user()->company_id, function () use ($payment) {
+            // A customer credit that has already been used against their
+            // invoices cannot simply vanish (audit finding 4.6) — remove
+            // the invoice payments that used it first. Checked under the
+            // lock, so credit spent at the same moment is counted (F8).
+            if ($problem = $this->creditUsedProblem($payment, 0.0)) {
+                return $problem;
             }
-        }
 
-        DB::transaction(function () use ($payment) {
             $this->logDeletion(
                 $payment,
                 "Payment #{$payment->id} — ".($payment->direction === 'in' ? 'received' : 'paid').' — '.number_format((float) $payment->amount, 2)
@@ -516,9 +541,35 @@ class PaymentController extends Controller
 
             $this->journal->reverseEntriesFor($payment);
             $payment->delete();
-        });
+
+            return null;
+        }, 'amount', 'errors.cash_not_enough_delete');
+
+        if ($refusal !== null) {
+            return back()->with('error', $refusal);
+        }
 
         return back()->with('success', 'Payment removed.');
+    }
+
+    /**
+     * A customer credit receipt cannot drop below what the customer has
+     * already spent from it. $newAmount is the receipt's amount after the
+     * change (0 when it is deleted).
+     */
+    private function creditUsedProblem(Payment $payment, float $newAmount): ?string
+    {
+        if (! $payment->is_customer_credit || ! $payment->customer_id) {
+            return null;
+        }
+
+        $alreadyUsed = round((float) $payment->amount - app(CustomerCreditService::class)->available((int) $payment->customer_id), 2);
+
+        if ($newAmount < $alreadyUsed - FinancialRules::AMOUNT_TOLERANCE) {
+            return __('errors.credit_already_used', ['used' => number_format($alreadyUsed, 2)]);
+        }
+
+        return null;
     }
 
     /**

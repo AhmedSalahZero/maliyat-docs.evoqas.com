@@ -11,12 +11,14 @@ use App\Models\PaymentChannel;
 use App\Models\Sale;
 use App\Models\SaleDraft;
 use App\Models\SalesChannel;
+use App\Services\CashBalanceGuard;
+use App\Services\CompanyLock;
 use App\Support\LineTax;
 use App\Services\JournalService;
 use App\Services\MovingAverageCostingService;
 use App\Services\PaymentRecorderService;
+use App\Services\SaleOverpaymentService;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -35,11 +37,10 @@ use Inertia\Response;
 //      that was received against it) — that's real money history
 //      disappearing, not just the invoice.
 //    - Editing a sale's total after it's been partly/fully paid
-//      does NOT touch existing payments — it just changes what's
-//      owed, which can leave a deficit (still owed more) or a
-//      surplus (customer now overpaid). balance() reflects this
-//      automatically once the amount changes; no special "deficit/
-//      surplus" field is needed.
+//      changes what's owed. A deficit (still owed more) stays on the
+//      invoice. A surplus (customer now overpaid) is moved off the
+//      invoice to the customer's credit by SaleOverpaymentService,
+//      so they can use it on a later invoice (audit F3).
 //  Both operations reverse the old journal entry/entries (see
 //  JournalService::reverseAllForPayable()/reverse()) rather than
 //  silently rewriting accounting history — the GL keeps a full
@@ -52,6 +53,9 @@ class SaleController extends Controller
         private readonly PaymentRecorderService $paymentRecorder,
         private readonly JournalService $journal,
         private readonly MovingAverageCostingService $costing,
+        private readonly SaleOverpaymentService $overpayments,
+        private readonly CashBalanceGuard $cash,
+        private readonly CompanyLock $companyLock,
     ) {}
 
     public function index(): Response
@@ -140,6 +144,9 @@ class SaleController extends Controller
             // The channel a new sale starts on — by id, never by name
             // (audit finding M11).
             'defaultSalesChannelId' => SalesChannel::defaultChannel(auth()->user()->company_id)->id,
+            // Walk-in sales: an edit below what was paid hands the extra
+            // back instead of keeping it as credit (SaleOverpaymentService).
+            'cashCustomerId' => auth()->user()->company?->cash_customer_id,
             'sales'          => $sales,
             // Unfinished sales, shared by the whole team — see
             // SaleDraftController. Newest first.
@@ -192,7 +199,11 @@ class SaleController extends Controller
         // together or not at all. Previously the transaction closed
         // before any of the posting ran, so a failure there left a
         // sale on the books with nothing in the general ledger.
-        DB::transaction(function () use ($data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total, $dueDate, $schedule) {
+        $this->companyLock->run(auth()->user()->company_id, function () use ($request, $data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total, $dueDate, $schedule) {
+            // The stock check again, under the lock: two cashiers selling
+            // the last bottles at once (audit F8).
+            $request->revalidateUnderLock();
+
             $sale = Sale::create([
                 // Cash Sales submit no customer_id at all — filed
                 // under the one reusable "Cash Customer" instead of
@@ -246,9 +257,8 @@ class SaleController extends Controller
 
     /**
      * Edit an existing sale's customer/lines/VAT. Existing payments
-     * are left completely untouched — see class doc comment on why
-     * that's correct (it's what creates the deficit/surplus the
-     * frontend warns about, not a bug to "fix" here).
+     * stay on the invoice, except a surplus over the new total, which
+     * becomes the customer's credit — see class doc comment.
      */
     public function update(UpdateSaleRequest $request, Sale $sale): RedirectResponse
     {
@@ -261,6 +271,10 @@ class SaleController extends Controller
 
         $data = $request->validated();
 
+        if ($sale->is_opening_balance) {
+            return $this->updateOpeningBalance($sale, $data);
+        }
+
         $tax = LineTax::compute($data['lines'], (float) ($data['vat_rate'] ?? 0));
 
         $subtotal    = $tax['subtotal'];
@@ -269,7 +283,18 @@ class SaleController extends Controller
         $withholding = $tax['withholding_amount'];
         $total       = $tax['total'];
 
-        DB::transaction(function () use ($sale, $data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total) {
+        // Through the cash guard: a walk-in sale corrected below what was
+        // paid hands the extra back from the cash box (audit F3, F7).
+        $refusal = $this->cash->run((int) $sale->company_id, function () use ($request, $sale, $data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total) {
+            // A return recorded while this edit waited for the lock
+            // would lose its lines below (audit F8).
+            if ($sale->returns()->exists()) {
+                return __('errors.sale_has_returns');
+            }
+
+            // The stock check again, under the lock (audit F8).
+            $request->revalidateUnderLock();
+
             // Captured before anything changes, so the moving-average
             // recalculation below knows every item and every date
             // this edit could possibly affect — including an item
@@ -282,8 +307,10 @@ class SaleController extends Controller
             // The old invoice entry no longer reflects reality once
             // the total changes — reverse it before posting the
             // corrected one, rather than editing it in place.
-            // Payments are NOT touched — they're still real cash
-            // that was actually received.
+            // Payments stay as they are — real money that was received —
+            // apart from any surplus over the new total, which
+            // SaleOverpaymentService moves to the customer's credit
+            // (or hands back, for a walk-in sale) at the end.
             // Reversing the sale's entries also reverses any
             // previously-posted Cost of Goods Sold entry (it shares
             // source = this sale) — re-posted below against the new
@@ -325,7 +352,53 @@ class SaleController extends Controller
             foreach ($itemIds as $itemId) {
                 $this->costing->onItemMovementChanged((int) $freshSale->company_id, (int) $itemId, $fromDate);
             }
-        });
+
+            $this->overpayments->settle($freshSale);
+            $this->paymentRecorder->rescaleInstallments($freshSale->fresh());
+
+            return null;
+        }, 'amount', 'errors.cash_not_enough_sale_edit');
+
+        if ($refusal !== null) {
+            return back()->with('error', $refusal);
+        }
+
+        return back()->with('success', 'Sale updated.');
+    }
+
+    /**
+     * Correct a customer's opening balance from the Sales screen.
+     *
+     * The amount was owed before the company started using the app, so
+     * it is booked against Owner's Equity exactly as the Opening Balance
+     * screen books it, never as a sale: no revenue, no VAT, no lines.
+     * Correcting it through the normal invoice path used to turn the
+     * whole balance into Sales Revenue (audit F1).
+     */
+    private function updateOpeningBalance(Sale $sale, array $data): RedirectResponse
+    {
+        $total = LineTax::compute($data['lines'], (float) ($data['vat_rate'] ?? 0))['total'];
+
+        // Through the cash guard: a walk-in opening balance corrected below
+        // what was paid hands the extra back from the cash box (F3, F7).
+        $this->cash->run((int) $sale->company_id, function () use ($sale, $data, $total) {
+            $this->journal->reverseEntriesFor($sale);
+
+            $sale->update([
+                'customer_id' => $data['customer_id'],
+                'date'        => $data['date'],
+                'subtotal'    => $total,
+                'vat_rate'    => 0,
+                'vat_amount'  => 0,
+                'withholding_amount' => 0,
+                'amount'      => $total,
+                'due_date'    => array_key_exists('due_date', $data) ? $data['due_date'] : $sale->due_date,
+            ]);
+
+            $this->journal->postOpeningBalanceReceivable($sale->fresh());
+
+            $this->overpayments->settle($sale->fresh());
+        }, 'amount', 'errors.cash_not_enough_edit');
 
         return back()->with('success', 'Sale updated.');
     }
@@ -344,7 +417,13 @@ class SaleController extends Controller
             return back()->with('error', __('errors.sale_has_returns'));
         }
 
-        DB::transaction(function () use ($sale) {
+        $refusal = $this->cash->run(auth()->user()->company_id, function () use ($sale) {
+            // Checked again under the lock: a return recorded at the same
+            // moment (audit F8).
+            if ($sale->returns()->exists()) {
+                return __('errors.sale_has_returns');
+            }
+
             // Captured before anything is touched, so the snapshot
             // reflects exactly what existed the instant before
             // deletion — including the lines, which are gone from
@@ -373,7 +452,13 @@ class SaleController extends Controller
             foreach ($itemIds as $itemId) {
                 $this->costing->onItemMovementChanged($companyId, (int) $itemId, $date);
             }
-        });
+
+            return null;
+        }, 'amount', 'errors.cash_not_enough_delete');
+
+        if ($refusal !== null) {
+            return back()->with('error', $refusal);
+        }
 
         return back()->with('success', 'Sale deleted.');
     }

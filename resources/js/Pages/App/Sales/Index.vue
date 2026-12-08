@@ -47,6 +47,7 @@ const props = defineProps({
     salesChannels: { type: Array, required: true },
     // The channel a new sale starts on, by id (SalesChannel::defaultChannel()).
     defaultSalesChannelId: { type: [Number, null], default: null },
+    cashCustomerId: { type: [Number, null], default: null },
     sales:     { type: Object, required: true }, // paginator: { data, links, ... }
     // Unfinished sales shared by the team — see SaleDraftController.
     // Each: { id, data, created_by, updated_by, updated_at }.
@@ -671,7 +672,7 @@ function prepareEditSubmit() {
     const diff = newTotal - paid;
     const message = diff >= 0
         ? fmt(t('editConfirmDeficit'), { paid: `${currency.value} ${money(paid)}`, total: `${currency.value} ${money(newTotal)}`, amount: `${currency.value} ${money(diff)}` })
-        : fmt(t('editConfirmSurplus'), { paid: `${currency.value} ${money(paid)}`, total: `${currency.value} ${money(newTotal)}`, amount: `${currency.value} ${money(Math.abs(diff))}` });
+        : fmt(t(form.customer_id === props.cashCustomerId ? 'editConfirmSurplusWalkIn' : 'editConfirmSurplus'), { paid: `${currency.value} ${money(paid)}`, total: `${currency.value} ${money(newTotal)}`, amount: `${currency.value} ${money(Math.abs(diff))}` });
 
     confirmDialog.value = {
         open: true,

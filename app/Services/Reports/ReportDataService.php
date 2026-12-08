@@ -111,7 +111,7 @@ class ReportDataService
                 'balance' => $s->balance(), 'status' => $this->status($s),
             ]));
 
-        Expense::query()->whereBetween('date', [$from, $to])->with(['vendor:id,name', 'payments'])->get()
+        Expense::query()->booked()->whereBetween('date', [$from, $to])->with(['vendor:id,name', 'payments'])->get()
             ->each(fn (Expense $e) => $rows->push([
                 'type' => $e->is_opening_balance ? 'opening_balance_payable' : 'expense',
                 'id' => $e->id, 'date' => $e->date->toDateString(),
@@ -332,9 +332,12 @@ class ReportDataService
         // inventory, so this is always empty for them). Built from
         // the per-line unit_cost MovingAverageCostingService stamps
         // onto each sale line at pricing time, which is the exact
-        // number already summed into $cogs above via the ledger —
-        // so this table always ties out to the COGS headline, never
-        // a separately-reconstructed estimate. A line with no
+        // number already summed into $cogs above via the ledger. The
+        // headline also carries the production labour variance
+        // (payroll minus the labour estimated on production runs,
+        // JournalService::postProductionLaborExpense()), which
+        // belongs to no product, so it gets its own row at the end
+        // and the rows add up to the headline (audit F16). A line with no
         // unit_cost yet (sold before this engine existed, or a
         // free-text/service line) contributes nothing here, same as
         // it always contributed nothing to COGS.
@@ -378,6 +381,18 @@ class ReportDataService
                 ])
                 ->sortByDesc('total')
                 ->values();
+
+            $laborVariance = $this->productionLaborVariance($from, $to);
+
+            if (abs($laborVariance) > FinancialRules::AMOUNT_TOLERANCE) {
+                // item null: the page and the export label it.
+                $costOfGoodsSoldByItem->push((object) [
+                    'item'  => null,
+                    'kind'  => 'labor_variance',
+                    'total' => $laborVariance,
+                    'percent_of_revenue' => $percentOf($laborVariance),
+                ]);
+            }
         }
 
         return [
@@ -412,6 +427,23 @@ class ReportDataService
             'cost_of_goods_sold_by_item' => $costOfGoodsSoldByItem,
             'show_cost_of_goods_sold_by_item' => $showCogsByItem,
         ];
+    }
+
+    /**
+     * What payroll ticked "Production Labor" put into Cost of Goods
+     * Sold in the period beyond (or, negative, short of) the labour
+     * estimated on production runs.
+     */
+    private function productionLaborVariance(string $from, string $to): float
+    {
+        return round((float) JournalLine::query()
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->where('accounts.code', Account::COST_OF_GOODS_SOLD)
+            ->where('journal_entries.source_type', Expense::class)
+            ->whereBetween('journal_entries.date', [$from, $to])
+            ->selectRaw('COALESCE(SUM(journal_lines.debit) - SUM(journal_lines.credit), 0) as net')
+            ->value('net'), 2);
     }
 
     /**
@@ -631,7 +663,9 @@ class ReportDataService
             }
         };
 
-        $addBills($vendor->expenses()->with('payments')->orderBy('date')->get(), 'expense');
+        // A recurring occurrence whose date has not come yet is not owed
+        // yet (audit F9).
+        $addBills($vendor->expenses()->booked()->with('payments')->orderBy('date')->get(), 'expense');
         // Opening stock/equipment was already owned (booked against
         // Owner's Equity) — nothing is owed to anyone for it, so it
         // never belongs on a supplier statement (audit finding 3.3).

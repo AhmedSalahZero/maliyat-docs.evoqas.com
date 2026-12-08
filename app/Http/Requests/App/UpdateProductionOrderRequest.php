@@ -3,6 +3,7 @@
 namespace App\Http\Requests\App;
 
 use App\Http\Requests\Concerns\GuardsRawMaterialStock;
+use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -30,7 +31,7 @@ use Illuminate\Validation\Rule;
 // ══════════════════════════════════════════════════════════════════
 class UpdateProductionOrderRequest extends FormRequest
 {
-    use GuardsRawMaterialStock;
+    use GuardsRawMaterialStock, RevalidatesUnderLock;
 
     public function authorize(): bool
     {

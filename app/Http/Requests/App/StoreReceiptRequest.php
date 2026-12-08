@@ -3,6 +3,7 @@
 namespace App\Http\Requests\App;
 
 use App\Http\Requests\Concerns\GuardsPaymentAmount;
+use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Services\CustomerCreditService;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
@@ -29,7 +30,7 @@ use Illuminate\Validation\Rule;
 // ══════════════════════════════════════════════════════════════════
 class StoreReceiptRequest extends FormRequest
 {
-    use GuardsPaymentAmount;
+    use GuardsPaymentAmount, RevalidatesUnderLock;
 
     public function authorize(): bool
     {
@@ -68,6 +69,8 @@ class StoreReceiptRequest extends FormRequest
 
             $sale   = $this->resolveSale();
             $amount = (float) $this->input('amount');
+
+            $this->rejectDateBeforeDocument($validator, $sale);
 
             if ($this->boolean('use_credit')) {
                 $this->rejectCreditUse($validator, $sale, $amount);

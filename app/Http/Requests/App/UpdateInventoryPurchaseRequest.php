@@ -3,7 +3,9 @@
 namespace App\Http\Requests\App;
 
 use App\Rules\HalfStepQuantity;
+use App\Http\Requests\Concerns\GuardsDocumentDate;
 use App\Http\Requests\Concerns\GuardsDocumentTotal;
+use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Models\InventoryPurchase;
 use App\Services\StockTimeline;
 use App\Support\FinancialRules;
@@ -12,7 +14,7 @@ use Illuminate\Validation\Rule;
 
 class UpdateInventoryPurchaseRequest extends FormRequest
 {
-    use GuardsDocumentTotal;
+    use GuardsDocumentDate, GuardsDocumentTotal, RevalidatesUnderLock;
 
     public function authorize(): bool
     {
@@ -71,6 +73,7 @@ class UpdateInventoryPurchaseRequest extends FormRequest
             $this->rejectAmountNowAboveTotal($validator, $tax['total']);
 
             $this->rejectRemovingStockAlreadySold($validator);
+            $this->rejectDateAfterPayments($validator, $this->route('inventoryPurchase'));
         });
     }
 

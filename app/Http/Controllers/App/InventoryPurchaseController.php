@@ -9,12 +9,13 @@ use App\Models\InventoryPurchase;
 use App\Models\Item;
 use App\Models\PaymentChannel;
 use App\Models\Vendor;
+use App\Services\CashBalanceGuard;
+use App\Services\CompanyLock;
 use App\Services\JournalService;
 use App\Services\MovingAverageCostingService;
 use App\Services\PaymentRecorderService;
 use App\Support\LineTax;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -50,6 +51,8 @@ class InventoryPurchaseController extends Controller
         private readonly PaymentRecorderService $paymentRecorder,
         private readonly JournalService $journal,
         private readonly MovingAverageCostingService $costing,
+        private readonly CashBalanceGuard $cash,
+        private readonly CompanyLock $companyLock,
     ) {}
 
     public function index(): Response
@@ -154,7 +157,7 @@ class InventoryPurchaseController extends Controller
 
         // Record, lines, ledger entries and opening payment commit
         // as one unit — see the same note in SaleController::store().
-        DB::transaction(function () use ($data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total, $dueDate, $schedule) {
+        $this->cash->run(auth()->user()->company_id, function () use ($data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total, $dueDate, $schedule) {
             $purchase = InventoryPurchase::create([
                 'vendor_id'  => $data['vendor_id'],
                 'date'       => $data['date'],
@@ -183,7 +186,7 @@ class InventoryPurchaseController extends Controller
             if ($payment) {
                 $this->journal->postBillPayment($payment);
             }
-        });
+        }, 'amount_now');
 
         return back()->with('success', 'Inventory purchase recorded.');
     }
@@ -203,6 +206,19 @@ class InventoryPurchaseController extends Controller
 
         $data = $request->validated();
 
+        // Opening stock was already owned on day one: no supplier, no
+        // VAT, booked against Owner's Equity (audit F1). It keeps the
+        // system "Opening Balance" vendor the Opening Balance screen
+        // gave it, so it never shows as a bill anyone is owed.
+        if ($inventoryPurchase->is_opening_balance) {
+            $data['vendor_id'] = $inventoryPurchase->vendor_id;
+            $data['vat_rate']  = 0;
+            $data['lines']     = array_map(
+                fn (array $line) => array_merge($line, ['vat_rate' => 0, 'withholding_rate' => 0]),
+                array_values($data['lines'])
+            );
+        }
+
         $tax = LineTax::compute($data['lines'], (float) ($data['vat_rate'] ?? 0));
 
         $subtotal    = $tax['subtotal'];
@@ -211,7 +227,11 @@ class InventoryPurchaseController extends Controller
         $withholding = $tax['withholding_amount'];
         $total       = $tax['total'];
 
-        DB::transaction(function () use ($inventoryPurchase, $data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total) {
+        $this->companyLock->run((int) $inventoryPurchase->company_id, function () use ($request, $inventoryPurchase, $data, $tax, $subtotal, $vatRate, $vatAmount, $withholding, $total) {
+            // The "stock already sold" check again, under the lock: a
+            // sale of the same item saved at the same moment (audit F8).
+            $request->revalidateUnderLock();
+
             // Captured before anything changes — see the identical
             // note in SaleController::update().
             $oldItemIds = $inventoryPurchase->lines()->pluck('item_id')->filter()->unique();
@@ -235,7 +255,11 @@ class InventoryPurchaseController extends Controller
             $this->createLines($inventoryPurchase, $data['lines'], $tax['lines']);
 
             $fresh = $inventoryPurchase->fresh();
-            $this->journal->postInventoryPurchaseInvoice($fresh);
+            if ($fresh->is_opening_balance) {
+                $this->journal->postOpeningBalanceInventory($fresh);
+            } else {
+                $this->journal->postInventoryPurchaseInvoice($fresh);
+            }
 
             // Recalculate from whichever is earlier, across every
             // item on the old lines OR the new lines — see the
@@ -247,6 +271,8 @@ class InventoryPurchaseController extends Controller
             foreach ($itemIds as $itemId) {
                 $this->costing->onItemMovementChanged((int) $fresh->company_id, (int) $itemId, $fromDate);
             }
+
+            $this->paymentRecorder->rescaleInstallments($fresh);
         });
 
         return back()->with('success', 'Inventory purchase updated.');
@@ -268,22 +294,26 @@ class InventoryPurchaseController extends Controller
             return back()->with('error', __('errors.purchase_has_returns'));
         }
 
-        // Refused if this purchase's stock was already sold or used —
-        // those sales would be left with nothing to take a cost from
-        // (see App\Services\StockTimeline). Delete or change them
-        // first.
-        $date          = $inventoryPurchase->date->toDateString();
-        $changesByItem = [];
+        // Checked under the lock, so a sale saved at the same moment is
+        // counted (audit F8).
+        return $this->companyLock->run((int) $inventoryPurchase->company_id, function () use ($inventoryPurchase) {
+            $inventoryPurchase->refresh();
 
-        foreach ($inventoryPurchase->lines()->get() as $line) {
-            $changesByItem[(int) $line->item_id][] = [$date, -((float) $line->qty * ((float) $line->qty_per_uom ?: 1))];
-        }
+            // Refused if this purchase's stock was already sold or used —
+            // those sales would be left with nothing to take a cost from
+            // (see App\Services\StockTimeline). Delete or change them
+            // first.
+            $date          = $inventoryPurchase->date->toDateString();
+            $changesByItem = [];
 
-        if ($problem = app(\App\Services\StockTimeline::class)->removalProblem($changesByItem)) {
-            return back()->with('error', $problem);
-        }
+            foreach ($inventoryPurchase->lines()->get() as $line) {
+                $changesByItem[(int) $line->item_id][] = [$date, -((float) $line->qty * ((float) $line->qty_per_uom ?: 1))];
+            }
 
-        DB::transaction(function () use ($inventoryPurchase) {
+            if ($problem = app(\App\Services\StockTimeline::class)->removalProblem($changesByItem)) {
+                return back()->with('error', $problem);
+            }
+
             $this->logDeletion(
                 $inventoryPurchase,
                 "Inventory purchase #{$inventoryPurchase->id} — ".($inventoryPurchase->vendor?->name ?? 'Unknown vendor').' — '.number_format((float) $inventoryPurchase->amount, 2),
@@ -303,9 +333,9 @@ class InventoryPurchaseController extends Controller
             foreach ($itemIds as $itemId) {
                 $this->costing->onItemMovementChanged($companyId, (int) $itemId, $date);
             }
-        });
 
-        return back()->with('success', 'Inventory purchase deleted.');
+            return back()->with('success', 'Inventory purchase deleted.');
+        });
     }
 
     /**
@@ -345,6 +375,13 @@ class InventoryPurchaseController extends Controller
                 'withholding_rate'   => $tax['withholding_rate'],
                 'withholding_amount' => $tax['withholding_amount'],
             ]);
+
+            // Opening stock is counted in the base unit (audit F2), so its
+            // lines say nothing about how the item is bought: correcting
+            // it must not turn a carton of 24 into a single piece.
+            if ($purchase->is_opening_balance) {
+                continue;
+            }
 
             // Remember this UOM definition on the item itself, so the
             // NEXT purchase of it pre-fills automatically instead of

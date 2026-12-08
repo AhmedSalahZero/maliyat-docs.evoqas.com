@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Models\Vendor;
 use App\Services\JournalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -40,6 +41,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class DeletePermissionTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -139,6 +141,7 @@ class DeletePermissionTest extends TestCase
 
     private function makeCustody(): Custody
     {
+        $this->startWithCash();
         $this->actingAs($this->admin)->post('/app/custodies', [
             'holder_id' => $this->vendor->id,
             'amount'    => 1000,

@@ -10,6 +10,7 @@ use App\Models\Vendor;
 use App\Services\JournalService;
 use App\Services\Reports\ReportDataService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -32,6 +33,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class StatementCompletenessTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -153,6 +155,7 @@ class StatementCompletenessTest extends TestCase
      */
     public function test_a_payment_out_tagged_to_a_customer_is_listed_but_does_not_move_their_balance(): void
     {
+        $this->startWithCash();
         $customer = $this->customer();
 
         $this->post('/app/payments/pay', [
@@ -229,6 +232,7 @@ class StatementCompletenessTest extends TestCase
      */
     public function test_an_older_supplier_payment_without_a_bill_does_not_move_the_balance(): void
     {
+        $this->startWithCash();
         $vendor = $this->vendor();
 
         $this->post('/app/payments/pay', [
@@ -246,6 +250,7 @@ class StatementCompletenessTest extends TestCase
 
     public function test_a_tagged_payment_reduces_what_is_owed_to_the_supplier(): void
     {
+        $this->startWithCash();
         $vendor   = $this->vendor();
         $category = Category::query()->where('company_id', $this->company->id)
             ->where('kind', 'expense')->firstOrFail();

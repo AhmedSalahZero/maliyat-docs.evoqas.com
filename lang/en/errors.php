@@ -106,4 +106,14 @@ return [
     'sale_has_returns'          => 'This sale has returns recorded against it, so it can no longer be edited or deleted. Delete its returns first if it was entered wrongly.',
     'purchase_has_returns'      => 'This purchase has returns recorded against it, so it can no longer be edited or deleted. Delete its returns first if it was entered wrongly.',
 
+    // ── Payment dates, recurring expenses and the cash box ──────────
+    'payment_before_document'   => 'The payment date cannot be earlier than the invoice date (:date).',
+    'document_after_payment'    => 'A payment is recorded on this invoice on :date, so the invoice date cannot be later than that.',
+    'expense_not_due_yet'       => 'This expense falls due on :date, so it cannot be paid yet.',
+    'cash_not_enough'           => 'There is not enough cash in the cash box: it would be below zero on :date. The most you can pay in cash on that date is :available. Pay from the bank, or lower the amount.',
+    'cash_not_enough_empty'     => 'Nothing can be paid in cash on :date, because the cash box is at zero or below on that day or later. Pay from the bank.',
+    'cash_not_enough_edit'      => 'This cannot be saved because the cash box would be below zero on :date.',
+    'cash_not_enough_sale_edit' => 'This cannot be saved because the cash box would be below zero on :date. If the money was handed back to the customer today, record it with "Apply quantity return" instead of editing the sale.',
+    'cash_not_enough_delete'    => 'This cannot be deleted because the cash box would be below zero on :date.',
+
 ];

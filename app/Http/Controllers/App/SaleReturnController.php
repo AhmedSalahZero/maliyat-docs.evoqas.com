@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\StoreSaleReturnRequest;
 use App\Models\Sale;
 use App\Models\SaleReturn;
+use App\Services\CashBalanceGuard;
+use App\Services\CompanyLock;
 use App\Services\SaleReturnService;
 use Illuminate\Http\RedirectResponse;
 
@@ -23,11 +25,16 @@ use Illuminate\Http\RedirectResponse;
 // ══════════════════════════════════════════════════════════════════
 class SaleReturnController extends Controller
 {
-    public function __construct(private readonly SaleReturnService $returns) {}
+    public function __construct(
+        private readonly SaleReturnService $returns,
+        private readonly CashBalanceGuard $cash,
+        private readonly CompanyLock $companyLock,
+    ) {}
 
     public function store(StoreSaleReturnRequest $request, Sale $sale): RedirectResponse
     {
-        $this->returns->record($sale, $request->validated());
+        // A refund paid in cash cannot take more than the cash box holds (audit F7).
+        $this->cash->run((int) $sale->company_id, fn () => $this->returns->record($sale, $request->validated()), 'refund_method');
 
         return back()->with('success', __('common.sale_return_recorded'));
     }
@@ -36,14 +43,18 @@ class SaleReturnController extends Controller
     {
         $this->authorizeDelete();
 
-        // Taking a return out puts the goods back out of stock — refused
-        // (with the reason shown as a red message) if a later sale or
-        // production run is already using them.
-        if ($problem = $this->returns->deleteProblem($saleReturn)) {
-            return back()->with('error', $problem);
-        }
+        // Checked under the company lock, so a sale or a use of the
+        // returned credit saved at the same moment is counted (audit F8).
+        return $this->companyLock->run((int) $saleReturn->company_id, function () use ($saleReturn) {
+            $saleReturn->refresh();
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($saleReturn) {
+            // Taking a return out puts the goods back out of stock — refused
+            // (with the reason shown as a red message) if a later sale or
+            // production run is already using them.
+            if ($problem = $this->returns->deleteProblem($saleReturn)) {
+                return back()->with('error', $problem);
+            }
+
             $this->logDeletion(
                 $saleReturn,
                 "Sales return #{$saleReturn->id} — sale #{$saleReturn->sale_id} — ".number_format((float) $saleReturn->amount, 2),
@@ -51,8 +62,8 @@ class SaleReturnController extends Controller
             );
 
             $this->returns->delete($saleReturn);
-        });
 
-        return back()->with('success', __('common.sale_return_deleted'));
+            return back()->with('success', __('common.sale_return_deleted'));
+        });
     }
 }

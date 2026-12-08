@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\App;
 
+use App\Http\Requests\Concerns\GuardsDocumentDate;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -14,6 +15,8 @@ use Illuminate\Validation\Rule;
 // ══════════════════════════════════════════════════════════════════
 class UpdateExpenseRequest extends FormRequest
 {
+    use GuardsDocumentDate;
+
     public function authorize(): bool
     {
         return (bool) $this->user()?->company_id;
@@ -35,5 +38,16 @@ class UpdateExpenseRequest extends FormRequest
             // date" rather than only forward.
             'due_date' => ['nullable', 'date', 'after_or_equal:date', 'before_or_equal:'.FinancialRules::latestAllowedDueDate()],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            if ($validator->errors()->isNotEmpty()) {
+                return;
+            }
+
+            $this->rejectDateAfterPayments($validator, $this->route('expense'));
+        });
     }
 }

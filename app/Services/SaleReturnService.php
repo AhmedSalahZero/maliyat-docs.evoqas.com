@@ -7,6 +7,7 @@ use App\Models\Sale;
 use App\Models\SaleLine;
 use App\Models\SaleReturn;
 use App\Models\SaleReturnLine;
+use App\Support\FinancialRules;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -39,6 +40,8 @@ class SaleReturnService
         private readonly JournalService $journal,
         private readonly MovingAverageCostingService $costing,
         private readonly StockTimeline $timeline,
+        private readonly CustomerCreditService $credits,
+        private readonly PaymentRecorderService $paymentRecorder,
     ) {}
 
     /**
@@ -225,6 +228,7 @@ class SaleReturnService
 
             $this->journal->postSaleReturn($return);
             $sale->refreshReturnsApplied();
+            $this->paymentRecorder->rescaleInstallments($sale->fresh());
 
             // Stock back in + Cost of Goods Sold reversed, per item.
             $date = $return->date->toDateString();
@@ -243,6 +247,20 @@ class SaleReturnService
      */
     public function deleteProblem(SaleReturn $return): ?string
     {
+        // A refund kept as the customer's credit that they have already
+        // spent on another invoice cannot simply vanish: Customer
+        // Credits would turn into a debit nobody owes (audit F6). Same
+        // rule as deleting a credit receipt (PaymentController::destroy).
+        if ($return->refund_method === SaleReturn::CREDIT && (float) $return->refund_amount > 0) {
+            $available = $this->credits->available((int) $return->customer_id);
+
+            if ((float) $return->refund_amount > $available + FinancialRules::AMOUNT_TOLERANCE) {
+                return __('errors.credit_already_used', [
+                    'used' => number_format(round((float) $return->refund_amount - $available, 2), 2),
+                ]);
+            }
+        }
+
         $date = $return->date->toDateString();
         $byItem = [];
 
@@ -272,7 +290,10 @@ class SaleReturnService
             $return->lines()->delete();
             $return->delete();
 
-            $sale?->refreshReturnsApplied();
+            if ($sale) {
+                $sale->refreshReturnsApplied();
+                $this->paymentRecorder->rescaleInstallments($sale->fresh());
+            }
 
             foreach ($itemIds as $itemId) {
                 $this->costing->onItemMovementChanged($companyId, (int) $itemId, $date);
@@ -295,6 +316,6 @@ class SaleReturnService
             return max(0.0, round($lineValue - $valueReturnedBefore, 2));
         }
 
-        return round($lineValue * $qty / $lineQty, 2);
+        return FinancialRules::money($lineValue * $qty / $lineQty);
     }
 }

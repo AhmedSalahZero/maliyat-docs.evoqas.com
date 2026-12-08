@@ -13,6 +13,7 @@ use App\Models\Sale;
 use App\Models\SaleLine;
 use App\Models\SaleReturn;
 use App\Models\SaleReturnLine;
+use App\Support\FinancialRules;
 use Illuminate\Support\Facades\DB;
 
 // ══════════════════════════════════════════════════════════════════
@@ -75,7 +76,7 @@ class MovingAverageCostingService
     /** One outbound line's cost, rounded to the cent as posted. */
     public static function lineCost(float $baseQty, float $unitCost): float
     {
-        return round($baseQty * $unitCost, 2);
+        return FinancialRules::money($baseQty * $unitCost);
     }
 
     public function __construct(
@@ -307,7 +308,12 @@ class MovingAverageCostingService
                 // say) regardless of which unit the line was sold
                 // in — repriceSaleCogs() multiplies it back out by
                 // this line's base quantity, not its raw qty.
-                if ((float) ($line->unit_cost ?? -1) !== $averageCost) {
+                // Also when the cost is unchanged but this line sits on a
+                // half cent that the old round() took down (audit F15):
+                // its sale was posted a cent short and is reposted now,
+                // so the ledger and the stock ledger stay equal.
+                if ((float) ($line->unit_cost ?? -1) !== $averageCost
+                    || round($line->baseQty() * $averageCost, 2) !== self::lineCost($line->baseQty(), $averageCost)) {
                     $affectedSaleIds->push($line->sale_id);
                 }
                 $line->forceFill(['unit_cost' => $averageCost])->save();
@@ -315,8 +321,9 @@ class MovingAverageCostingService
             }
 
             foreach ($dayMaterialLines as $line) {
-                $lineTotal = round((float) $line->qty * $averageCost, 2);
-                if ((float) ($line->unit_cost_snapshot ?? -1) !== $averageCost) {
+                $lineTotal = self::lineCost((float) $line->qty, $averageCost);
+                if ((float) ($line->unit_cost_snapshot ?? -1) !== $averageCost
+                    || abs((float) $line->line_total - $lineTotal) > FinancialRules::AMOUNT_TOLERANCE) {
                     $affectedProductionOrderIds->push($line->production_order_id);
                 }
                 $line->forceFill(['unit_cost_snapshot' => $averageCost, 'line_total' => $lineTotal])->save();
@@ -416,7 +423,9 @@ class MovingAverageCostingService
 
         $currentlyPosted = $this->currentCogsPostedFor($sale);
 
-        if (abs($newTotal - $currentlyPosted) < 0.01) {
+        // A one-cent change is a real change (audit F13); only float
+        // noise is ignored.
+        if (abs($newTotal - $currentlyPosted) <= FinancialRules::AMOUNT_TOLERANCE) {
             return;
         }
 
@@ -488,7 +497,9 @@ class MovingAverageCostingService
             ->selectRaw('COALESCE(SUM(journal_lines.credit) - SUM(journal_lines.debit), 0) as net')
             ->value('net');
 
-        if (abs($newTotal - $currentlyPosted) < 0.01) {
+        // A one-cent change is a real change (audit F13); only float
+        // noise is ignored.
+        if (abs($newTotal - $currentlyPosted) <= FinancialRules::AMOUNT_TOLERANCE) {
             return;
         }
 
@@ -515,8 +526,12 @@ class MovingAverageCostingService
             return;
         }
 
+        // The sum of the lines' own rounded totals, the same figures
+        // recalculateItem() takes out of the materials' stock value.
+        // Rounding the raw sum instead left the order a cent or two
+        // away from its lines and from the stock ledger (audit F14).
         $newMaterialCost = round((float) $order->materialLines->sum(
-            fn (ProductionOrderMaterialLine $line) => (float) $line->qty * (float) $line->unit_cost_snapshot
+            fn (ProductionOrderMaterialLine $line) => self::lineCost((float) $line->qty, (float) $line->unit_cost_snapshot)
         ), 2);
 
         $laborCost = (float) $order->labor_cost;
@@ -525,7 +540,7 @@ class MovingAverageCostingService
             ? round($newTotalCost / (float) $order->qty_produced, 4)
             : 0.0;
 
-        $changed = abs($newTotalCost - (float) $order->total_cost) >= 0.01;
+        $changed = abs($newTotalCost - (float) $order->total_cost) > FinancialRules::AMOUNT_TOLERANCE;
 
         if ($changed) {
             $this->journal->reverseEntriesFor($order);

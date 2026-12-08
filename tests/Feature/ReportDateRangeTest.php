@@ -12,6 +12,7 @@ use App\Services\JournalService;
 use App\Services\Reports\ReportDataService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -38,6 +39,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class ReportDateRangeTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -57,6 +59,7 @@ class ReportDateRangeTest extends TestCase
 
         app(JournalService::class)->seedChartOfAccounts($this->company);
         Category::seedDefaults($this->company->id);
+        $this->startWithCash();
 
         $this->actingAs($this->admin);
 

@@ -25,6 +25,7 @@ use App\Support\FinancialRules;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -39,6 +40,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class AuditRoundTwoFixesTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -120,6 +122,7 @@ class AuditRoundTwoFixesTest extends TestCase
 
     public function test_3_1_a_new_series_posts_what_is_due_now_and_nothing_in_the_future(): void
     {
+        $this->startWithCash();
         $this->post('/app/expenses/recurring', [
             'vendor_id'   => $this->vendor->id,
             'category_id' => $this->expenseCategory()->id,
@@ -138,7 +141,7 @@ class AuditRoundTwoFixesTest extends TestCase
         $this->assertSame(0, $this->entriesFor($occurrences[1]), 'Next month\'s is not an expense yet');
         $this->assertSame(0, $this->entriesFor($occurrences[2]));
 
-        $this->assertEquals(-5000.0, $this->ledger(Account::CASH), 'The first month paid now leaves cash');
+        $this->assertEquals(1000000.0 - 5000.0, $this->ledger(Account::CASH), 'The first month paid now leaves cash');
         $this->assertEquals(0.0, $this->ledger(Account::ACCOUNTS_PAYABLE), 'Billed and paid — nothing owed');
         $this->assertEveryEntryBalances();
     }
@@ -203,6 +206,7 @@ class AuditRoundTwoFixesTest extends TestCase
 
     public function test_3_2_a_custody_cannot_be_settled_twice(): void
     {
+        $this->startWithCash();
         $this->post('/app/custodies', [
             'holder_id' => $this->vendor->id, 'amount' => 2000, 'method' => 'cash', 'given_at' => '2026-09-01',
         ])->assertSessionHasNoErrors();
@@ -222,7 +226,7 @@ class AuditRoundTwoFixesTest extends TestCase
 
         $this->assertEquals($cashAfterFirst, $this->ledger(Account::CASH), 'The returned 500 is counted once');
         $this->assertSame(1, $custody->payments()->where('direction', 'in')->count());
-        $this->assertEquals(-2000.0 + 500.0, $this->ledger(Account::CASH));
+        $this->assertEquals(1000000.0 - 2000.0 + 500.0, $this->ledger(Account::CASH));
     }
 
     // ══ 3.3 Opening stock/equipment is not a bill ════════════════

@@ -11,6 +11,7 @@ use App\Models\Vendor;
 use App\Services\JournalService;
 use App\Services\Reports\ReportDataService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -37,6 +38,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class CustodyAccountingTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -54,6 +56,7 @@ class CustodyAccountingTest extends TestCase
 
         app(JournalService::class)->seedChartOfAccounts($this->company);
         Category::seedDefaults($this->company->id);
+        $this->startWithCash();
 
         $this->actingAs($this->admin);
 
@@ -111,7 +114,7 @@ class CustodyAccountingTest extends TestCase
         $this->settle($custody, [['category_id' => $this->expenseCategory()->id, 'amount' => 8000]], '2026-07-20')
             ->assertSessionHasNoErrors();
 
-        $returned = Payment::query()->where('direction', 'in')->firstOrFail();
+        $returned = Payment::query()->where('direction', 'in')->where('is_opening_balance', false)->firstOrFail();
 
         $this->assertEquals(2000.0, (float) $returned->amount);
         $this->assertSame('2026-07-20', $returned->date->toDateString());

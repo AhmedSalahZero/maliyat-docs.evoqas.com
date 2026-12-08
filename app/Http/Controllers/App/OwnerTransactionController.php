@@ -8,6 +8,7 @@ use App\Http\Requests\App\UpdateOwnerTransactionRequest;
 use App\Models\Owner;
 use App\Models\OwnerTransaction;
 use App\Models\PaymentChannel;
+use App\Services\CashBalanceGuard;
 use App\Services\JournalService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
@@ -31,6 +32,7 @@ class OwnerTransactionController extends Controller
 {
     public function __construct(
         private readonly JournalService $journal,
+        private readonly CashBalanceGuard $cash,
     ) {}
 
     public function index(): Response
@@ -67,7 +69,7 @@ class OwnerTransactionController extends Controller
         // The transaction row, the cash that moved with it and the
         // ledger entry are one business fact — committed together or
         // not at all, same reasoning as CustodyController::store().
-        DB::transaction(function () use ($data) {
+        $this->cash->run(auth()->user()->company_id, function () use ($data) {
             $transaction = OwnerTransaction::create([
                 'owner_id'           => $data['owner_id'],
                 'direction'          => $data['direction'],
@@ -99,7 +101,7 @@ class OwnerTransactionController extends Controller
     {
         $data = $request->validated();
 
-        DB::transaction(function () use ($ownerTransaction, $data) {
+        $this->cash->run(auth()->user()->company_id, function () use ($ownerTransaction, $data) {
             $this->journal->reverseEntriesFor($ownerTransaction);
             $ownerTransaction->payments()->delete();
 
@@ -124,7 +126,7 @@ class OwnerTransactionController extends Controller
             ]);
 
             $this->journal->postOwnerTransaction($ownerTransaction->fresh());
-        });
+        }, 'amount', 'errors.cash_not_enough_edit');
 
         return back()->with('success', 'Owner transaction updated.');
     }
@@ -133,7 +135,7 @@ class OwnerTransactionController extends Controller
     {
         $this->authorizeDelete();
 
-        DB::transaction(function () use ($ownerTransaction) {
+        $this->cash->run(auth()->user()->company_id, function () use ($ownerTransaction) {
             $this->logDeletion(
                 $ownerTransaction,
                 "Owner transaction #{$ownerTransaction->id} — ".($ownerTransaction->owner?->name ?? 'Unknown owner').' — '.number_format((float) $ownerTransaction->amount, 2)
@@ -142,7 +144,7 @@ class OwnerTransactionController extends Controller
             $this->journal->reverseAllForPayable($ownerTransaction);
             $ownerTransaction->payments()->delete();
             $ownerTransaction->delete();
-        });
+        }, 'amount', 'errors.cash_not_enough_delete');
 
         return back()->with('success', 'Owner transaction deleted.');
     }

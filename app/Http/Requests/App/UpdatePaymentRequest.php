@@ -3,6 +3,7 @@
 namespace App\Http\Requests\App;
 
 use App\Http\Requests\Concerns\GuardsPaymentAmount;
+use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -22,7 +23,7 @@ use Illuminate\Validation\Rule;
 // ══════════════════════════════════════════════════════════════════
 class UpdatePaymentRequest extends FormRequest
 {
-    use GuardsPaymentAmount;
+    use GuardsPaymentAmount, RevalidatesUnderLock;
 
     public function authorize(): bool
     {
@@ -69,6 +70,11 @@ class UpdatePaymentRequest extends FormRequest
                 return;
             }
 
+            if ($this->rejectUnbookedBill($validator, $payment?->payable)) {
+                return;
+            }
+
+            $this->rejectDateBeforeDocument($validator, $payment?->payable);
             $this->rejectOverpayment(
                 $validator,
                 $payment?->payable,

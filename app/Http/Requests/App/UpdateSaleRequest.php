@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests\App;
 
+use App\Http\Requests\Concerns\GuardsDocumentDate;
 use App\Http\Requests\Concerns\GuardsDocumentTotal;
 use App\Http\Requests\Concerns\GuardsStockLevels;
+use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -21,7 +23,7 @@ use Illuminate\Validation\Rule;
 // ══════════════════════════════════════════════════════════════════
 class UpdateSaleRequest extends FormRequest
 {
-    use GuardsDocumentTotal, GuardsStockLevels;
+    use GuardsDocumentDate, GuardsDocumentTotal, GuardsStockLevels, RevalidatesUnderLock;
 
     public function authorize(): bool
     {
@@ -87,10 +89,15 @@ class UpdateSaleRequest extends FormRequest
 
             // Last, so a line already rejected for a bad quantity is
             // not also told it is out of stock.
-            $this->rejectLinesWithoutItem($validator);
+            // An opening balance is an amount the customer already owed
+            // on day one, not goods sold, so its correction has no item.
+            if (! $this->route('sale')?->is_opening_balance) {
+                $this->rejectLinesWithoutItem($validator);
+            }
             $this->rejectFractionalPackagingQty($validator);
 
             $this->rejectOversellingStock($validator, $this->route('sale'));
+            $this->rejectDateAfterPayments($validator, $this->route('sale'));
         });
     }
 

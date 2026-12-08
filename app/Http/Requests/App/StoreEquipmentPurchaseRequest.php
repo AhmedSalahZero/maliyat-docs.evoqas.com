@@ -63,7 +63,7 @@ class StoreEquipmentPurchaseRequest extends FormRequest
                 return;
             }
 
-            $total = round((float) ($this->input('qty') ?: 1) * (float) $this->input('unit_price', 0), 2);
+            $total = FinancialRules::money((float) ($this->input('qty') ?: 1) * (float) $this->input('unit_price', 0));
 
             $this->rejectTotalAboveCeiling($validator, $total, 'unit_price');
             $this->rejectAmountNowAboveTotal($validator, $total);

@@ -83,6 +83,32 @@ class Expense extends Model
     }
 
     /**
+     * Booked = already a bill in the books. A recurring series creates
+     * every occurrence up front, but each one is only billed (posted to
+     * the ledger) once its date arrives, so a future occurrence is not
+     * owed yet: it stays off supplier statements, dashboard figures and
+     * the list of bills to pay (audit F9, F10).
+     */
+    public function scopeBooked($query)
+    {
+        return $query->whereRaw(self::bookedSql($query->getModel()->getTable()));
+    }
+
+    /** The same condition for a query-builder query on the expenses table. */
+    public static function bookedSql(string $table = 'expenses'): string
+    {
+        $today = \App\Support\FinancialRules::latestAllowedDate();
+
+        return "({$table}.recurring_id IS NULL OR {$table}.date <= '{$today}')";
+    }
+
+    public function isBooked(): bool
+    {
+        return ! $this->isRecurring()
+            || $this->date->toDateString() <= \App\Support\FinancialRules::latestAllowedDate();
+    }
+
+    /**
      * The other occurrences in the same recurring series, including this one.
      */
     public function scopeInRecurringSeries($query, string $recurringId)

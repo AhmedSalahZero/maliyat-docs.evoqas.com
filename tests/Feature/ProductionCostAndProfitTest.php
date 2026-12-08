@@ -18,6 +18,7 @@ use App\Services\Reports\ReportDataService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -47,6 +48,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class ProductionCostAndProfitTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -70,6 +72,7 @@ class ProductionCostAndProfitTest extends TestCase
 
         app(JournalService::class)->seedChartOfAccounts($this->company);
         Category::seedDefaults($this->company->id);
+        $this->startWithCash();
 
         $this->actingAs($this->admin);
 

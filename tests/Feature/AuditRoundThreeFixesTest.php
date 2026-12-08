@@ -20,6 +20,7 @@ use App\Support\Reports\ExcelReportExporter;
 use App\Support\Reports\PdfReportExporter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -38,6 +39,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class AuditRoundThreeFixesTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -76,6 +78,7 @@ class AuditRoundThreeFixesTest extends TestCase
 
     public function test_m2_a_custody_payment_cannot_be_edited_or_deleted_from_payments(): void
     {
+        $this->startWithCash();
         $holder = Vendor::create(['company_id' => $this->company->id, 'name' => 'Ahmed']);
 
         $this->post('/app/custodies', [

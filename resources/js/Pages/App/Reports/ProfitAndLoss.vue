@@ -83,7 +83,9 @@ const rows = computed(() => {
     if (props.show_cost_of_goods_sold_by_item) {
         list.push({ kind: 'heading', label: t('costOfGoodsSoldLbl') });
         for (const row of props.cost_of_goods_sold_by_item) {
-            list.push({ kind: 'child', label: row.item, amount: row.total, percent: row.percent_of_revenue });
+            // The production labour variance belongs to no product; the server sends it without a name.
+            const label = row.kind === 'labor_variance' ? t('cogsLaborVarianceLbl') : row.item;
+            list.push({ kind: 'child', label, amount: row.total, percent: row.percent_of_revenue });
         }
         list.push({ kind: 'total', label: t('totalCostOfGoodsSoldLbl'), amount: props.cost_of_goods_sold, percent: props.cost_of_goods_sold_percent });
         list.push({ kind: 'result', label: t('grossProfitLbl'), amount: props.gross_profit, percent: props.gross_profit_percent });

@@ -267,13 +267,13 @@ class EditableRecordsTest extends TestCase
     //  Payments
     // ══════════════════════════════════════════════════════════════
 
-    private function saleWithPayment(float $total = 100, float $paid = 40): array
+    private function saleWithPayment(float $total = 100, float $paid = 40, ?string $saleDate = null): array
     {
         $customer = Customer::create(['name' => 'Acme', 'company_id' => $this->company->id]);
 
         $sale = Sale::create([
             'company_id' => $this->company->id, 'customer_id' => $customer->id,
-            'date' => now()->toDateString(), 'subtotal' => $total, 'vat_rate' => 0,
+            'date' => $saleDate ?? now()->toDateString(), 'subtotal' => $total, 'vat_rate' => 0,
             'vat_amount' => 0, 'amount' => $total, 'created_by' => $this->admin->id,
         ]);
         app(JournalService::class)->postSaleInvoice($sale);
@@ -347,7 +347,9 @@ class EditableRecordsTest extends TestCase
 
     public function test_the_method_and_date_can_be_corrected(): void
     {
-        [, $payment] = $this->saleWithPayment();
+        // The sale is 5 days old, so moving its payment 3 days back
+        // keeps it on or after the sale date (audit F5).
+        [, $payment] = $this->saleWithPayment(100, 40, now()->subDays(5)->toDateString());
 
         $corrected = now()->subDays(3)->toDateString();
 

@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\Owner;
 use App\Models\Vendor;
 use App\Services\Reports\ReportDataService;
+use App\Support\FinancialRules;
 use App\Support\Reports\ExcelReportExporter;
 use App\Support\Reports\PdfReportExporter;
 use Illuminate\Http\Request;
@@ -96,7 +97,8 @@ class ReportExportController extends Controller
         if ($data['show_cost_of_goods_sold_by_item']) {
             $rows[] = ['cells' => [$l['cost_of_goods_sold'], '', ''], 'emphasis' => 'heading'];
             foreach ($data['cost_of_goods_sold_by_item'] as $r) {
-                $rows[] = ['cells' => [$r->item, $amountCell((float) $r->total), $pct((float) $r->percent_of_revenue)], 'indent' => true];
+                $label = ($r->kind ?? null) === 'labor_variance' ? $l['cogs_labor_variance'] : $r->item;
+                $rows[] = ['cells' => [$label, $amountCell((float) $r->total), $pct((float) $r->percent_of_revenue)], 'indent' => true];
             }
             $rows[] = ['cells' => [$l['total_cost_of_goods_sold'], $amountCell($data['cost_of_goods_sold']), $pct($data['cost_of_goods_sold_percent'])], 'emphasis' => 'total'];
             $rows[] = ['cells' => [$l['gross_profit'], $amountCell($data['gross_profit']), $pct($data['gross_profit_percent'])], 'emphasis' => 'result'];
@@ -109,6 +111,15 @@ class ReportExportController extends Controller
         $rows[] = ['cells' => [$l['total_operating_expenses'], $amountCell($data['operating_expenses']), $pct($data['operating_expenses_percent'])], 'emphasis' => 'total'];
 
         $rows[] = ['cells' => [$l['net_profit'], $amountCell($data['net_profit']), $pct($data['net_profit_percent'])], 'emphasis' => 'result'];
+
+        // Profit paid out to owners, under Net Profit, only when there
+        // was any: the same rows ProfitAndLoss.vue shows (audit F19).
+        if (abs((float) $data['owners_profit_pay']) > FinancialRules::AMOUNT_TOLERANCE) {
+            $rows[] = ['cells' => [$l['use_of_profit'], '', ''], 'emphasis' => 'heading'];
+            $rows[] = ['cells' => [$l['use_of_profit_note'], '', ''], 'indent' => true];
+            $rows[] = ['cells' => [$l['owners_profit_pay'], $amountCell((float) $data['owners_profit_pay']), $pct((float) $data['owners_profit_pay_percent'])], 'indent' => true];
+            $rows[] = ['cells' => [$l['net_profit_after_owners_draw'], $amountCell((float) $data['net_profit_after_owners_draw']), $pct((float) $data['net_profit_after_owners_draw_percent'])], 'emphasis' => 'total'];
+        }
 
         $doc = $this->baseDoc($l['report_pl'], $from, $to, [
             [
@@ -681,6 +692,9 @@ class ReportExportController extends Controller
             'operating_expenses' => 'Operating expenses', 'net_profit' => 'Net profit',
             'income_by_item' => 'Income by item', 'expenses_by_category' => 'Expenses by category',
             'percent_of_revenue' => '% of revenue', 'cost_of_goods_sold_by_item' => 'Cost of goods sold by item',
+            'cogs_labor_variance' => 'Production labor: paid vs estimated',
+            'use_of_profit' => 'What was done with the profit', 'use_of_profit_note' => 'Not an expense — this is part of the net profit above, paid out to the owners.',
+            'owners_profit_pay' => 'Profit paid to owners', 'net_profit_after_owners_draw' => 'Profit kept in the business',
             'description' => 'Description', 'total_revenue' => 'Total Revenue',
             'total_cost_of_goods_sold' => 'Total Cost of Goods Sold', 'total_operating_expenses' => 'Total Operating Expenses',
             'cash_in' => 'Cash in', 'cash_out' => 'Cash out', 'net_flow' => 'Net flow', 'by_method' => 'By payment method',
@@ -722,6 +736,9 @@ class ReportExportController extends Controller
             'operating_expenses' => 'المصروفات التشغيلية', 'net_profit' => 'صافي الربح',
             'income_by_item' => 'الإيرادات حسب الصنف', 'expenses_by_category' => 'المصروفات حسب الفئة',
             'percent_of_revenue' => '% من الإيرادات', 'cost_of_goods_sold_by_item' => 'تكلفة البضاعة المباعة حسب الصنف',
+            'cogs_labor_variance' => 'فرق أجور عمالة الإنتاج عن التقدير',
+            'use_of_profit' => 'التصرف في الربح', 'use_of_profit_note' => 'ليس مصروفاً — هذا جزء من صافي الربح أعلاه تم توزيعه على الملاك.',
+            'owners_profit_pay' => 'أرباح موزعة للملاك', 'net_profit_after_owners_draw' => 'الربح المحتجز في الشركة',
             'description' => 'الوصف', 'total_revenue' => 'إجمالي الإيرادات',
             'total_cost_of_goods_sold' => 'إجمالي تكلفة البضاعة المباعة', 'total_operating_expenses' => 'إجمالي المصروفات التشغيلية',
             'cash_in' => 'النقد الداخل', 'cash_out' => 'النقد الخارج', 'net_flow' => 'صافي التدفق', 'by_method' => 'حسب طريقة الدفع',

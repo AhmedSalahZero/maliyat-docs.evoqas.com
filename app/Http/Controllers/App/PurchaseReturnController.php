@@ -6,9 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\StorePurchaseReturnRequest;
 use App\Models\InventoryPurchase;
 use App\Models\PurchaseReturn;
+use App\Services\CashBalanceGuard;
+use App\Services\CompanyLock;
 use App\Services\PurchaseReturnService;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\DB;
 
 // ══════════════════════════════════════════════════════════════════
 //  Maliyat Docs — PurchaseReturnController
@@ -23,11 +24,17 @@ use Illuminate\Support\Facades\DB;
 // ══════════════════════════════════════════════════════════════════
 class PurchaseReturnController extends Controller
 {
-    public function __construct(private readonly PurchaseReturnService $returns) {}
+    public function __construct(
+        private readonly PurchaseReturnService $returns,
+        private readonly CashBalanceGuard $cash,
+        private readonly CompanyLock $companyLock,
+    ) {}
 
     public function store(StorePurchaseReturnRequest $request, InventoryPurchase $inventoryPurchase): RedirectResponse
     {
-        $this->returns->record($inventoryPurchase, $request->validated());
+        // Under the company lock, so the stock check inside record()
+        // counts a sale of the same item saved at the same moment (audit F8).
+        $this->companyLock->run((int) $inventoryPurchase->company_id, fn () => $this->returns->record($inventoryPurchase, $request->validated()));
 
         return back()->with('success', __('common.purchase_return_recorded'));
     }
@@ -36,7 +43,7 @@ class PurchaseReturnController extends Controller
     {
         $this->authorizeDelete();
 
-        DB::transaction(function () use ($purchaseReturn) {
+        $this->cash->run(auth()->user()->company_id, function () use ($purchaseReturn) {
             $this->logDeletion(
                 $purchaseReturn,
                 "Purchase return #{$purchaseReturn->id} — purchase #{$purchaseReturn->inventory_purchase_id} — ".number_format((float) $purchaseReturn->amount, 2),
@@ -44,7 +51,7 @@ class PurchaseReturnController extends Controller
             );
 
             $this->returns->delete($purchaseReturn);
-        });
+        }, 'amount', 'errors.cash_not_enough_delete');
 
         return back()->with('success', __('common.purchase_return_deleted'));
     }

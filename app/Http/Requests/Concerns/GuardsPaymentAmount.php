@@ -80,6 +80,42 @@ trait GuardsPaymentAmount
     }
 
     /**
+     * A recurring occurrence whose date has not come yet is not a bill
+     * yet, so it cannot be paid (audit F10). Paying it early lowered
+     * Accounts Payable for a debt the ledger had not booked.
+     */
+    protected function rejectUnbookedBill(Validator $validator, ?Model $payable): bool
+    {
+        if (! $payable instanceof Expense || $payable->isBooked()) {
+            return false;
+        }
+
+        $validator->errors()->add('payable_id', __('errors.expense_not_due_yet', [
+            'date' => $payable->date->toDateString(),
+        ]));
+
+        return true;
+    }
+
+    /**
+     * A payment cannot be dated before the invoice or bill it settles
+     * (audit F5). Received before the invoice existed, it left
+     * Accounts Receivable negative on every report dated in between.
+     */
+    protected function rejectDateBeforeDocument(Validator $validator, ?Model $payable): void
+    {
+        $date = (string) $this->input('date');
+
+        if (! $payable || $date === '' || ! $payable->date || $date >= $payable->date->toDateString()) {
+            return;
+        }
+
+        $validator->errors()->add('date', __('errors.payment_before_document', [
+            'date' => $payable->date->toDateString(),
+        ]));
+    }
+
+    /**
      * The Sale a receipt names, if it named one. Resolved through
      * the model so BelongsToCompany's global scope applies — another
      * company's invoice id simply resolves to null here.

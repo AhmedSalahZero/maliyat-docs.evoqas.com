@@ -170,4 +170,16 @@ class FinancialRules
     {
         return $actual >= $expected - self::AMOUNT_TOLERANCE;
     }
+
+    /**
+     * A money amount rounded half-up to the cent, the way a calculator
+     * does it (audit F15). round() alone works on the binary float, so
+     * 18.06 x 165.75 = 2,993.445 is stored as 2,993.4449999... and comes
+     * out as 2,993.44. Rounding to 6 places first removes that float
+     * noise; no real amount here carries more than 4 decimals.
+     */
+    public static function money(float $amount): float
+    {
+        return round(round($amount, 6), 2);
+    }
 }

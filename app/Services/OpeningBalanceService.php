@@ -14,6 +14,7 @@ use App\Models\Sale;
 use App\Models\Vendor;
 use App\Services\MovingAverageCostingService;
 use App\Services\StockTimeline;
+use App\Support\FinancialRules;
 use Illuminate\Support\Facades\DB;
 
 // ══════════════════════════════════════════════════════════════════
@@ -214,7 +215,7 @@ class OpeningBalanceService
 
             if ($inventoryRows->isNotEmpty()) {
                 $vendor = $this->systemVendor($companyId);
-                $total = $inventoryRows->sum(fn ($row) => round($row['qty'] * $row['unit_price'], 2));
+                $total = $inventoryRows->sum(fn ($row) => FinancialRules::money($row['qty'] * $row['unit_price']));
 
                 $purchase = InventoryPurchase::create([
                     'company_id' => $companyId, 'vendor_id' => $vendor->id, 'date' => $date,
@@ -225,13 +226,18 @@ class OpeningBalanceService
                 foreach ($inventoryRows as $row) {
                     $item = Item::query()->findOrFail($row['item_id']);
 
+                    // The screen asks for the quantity and the cost of ONE
+                    // base unit (piece, kg). Stored as the item's packaging
+                    // unit (a carton of 24), the costing multiplied the
+                    // quantity by 24 and the cost per piece came out 24
+                    // times too low (audit F2).
                     $purchase->lines()->create([
                         'item_id' => $item->id, 'qty' => $row['qty'],
-                        'uom' => $item->uom ?? $item->base_unit_name ?? 'unit',
-                        'qty_per_uom' => $item->qty_per_uom ?? 1,
+                        'uom' => $item->base_unit_name ?? 'unit',
+                        'qty_per_uom' => 1,
                         'base_unit_name' => $item->base_unit_name ?? 'unit',
                         'unit_price' => $row['unit_price'],
-                        'line_total' => round($row['qty'] * $row['unit_price'], 2),
+                        'line_total' => FinancialRules::money($row['qty'] * $row['unit_price']),
                     ]);
                 }
 
@@ -466,7 +472,7 @@ class OpeningBalanceService
      *
      * @return array{0: float, 1: ?string}  [accumulated, last_depreciated_through]
      */
-    private function openingDepreciation(float $cost, int $usefulLifeYears, string $assetDate, string $openingDate, mixed $given): array
+    public function openingDepreciation(float $cost, int $usefulLifeYears, string $assetDate, string $openingDate, mixed $given): array
     {
         $openingMonth = \Illuminate\Support\Carbon::parse($openingDate)->startOfMonth();
         $assetMonth   = \Illuminate\Support\Carbon::parse($assetDate)->startOfMonth();

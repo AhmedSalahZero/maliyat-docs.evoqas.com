@@ -17,6 +17,7 @@ use App\Services\Reports\ReportDataService;
 use App\Support\LineTax;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
+use Tests\Feature\Concerns\StartsWithCash;
 use Tests\TestCase;
 
 // ══════════════════════════════════════════════════════════════════
@@ -38,6 +39,7 @@ use Tests\TestCase;
 // ══════════════════════════════════════════════════════════════════
 class LineVatAndWithholdingTest extends TestCase
 {
+    use StartsWithCash;
     use RefreshDatabase;
 
     private Company $company;
@@ -51,6 +53,7 @@ class LineVatAndWithholdingTest extends TestCase
 
         app(JournalService::class)->seedChartOfAccounts($this->company);
         Category::seedDefaults($this->company->id);
+        $this->startWithCash();
 
         $this->actingAs($admin);
     }

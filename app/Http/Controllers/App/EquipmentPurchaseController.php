@@ -5,13 +5,20 @@ namespace App\Http\Controllers\App;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\StoreEquipmentPurchaseRequest;
 use App\Http\Requests\App\UpdateEquipmentPurchaseRequest;
+use App\Models\Account;
 use App\Models\Category;
 use App\Models\EquipmentPurchase;
+use App\Models\OpeningBalance;
 use App\Models\PaymentChannel;
 use App\Models\Vendor;
+use App\Services\CashBalanceGuard;
+use App\Services\DepreciationService;
 use App\Services\JournalService;
+use App\Services\OpeningBalanceService;
 use App\Services\PaymentRecorderService;
+use App\Support\FinancialRules;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -35,15 +42,18 @@ use Inertia\Response;
 //  depreciation expense is ever shown to the user.
 //
 //  Edit/Delete follow the same pattern as Sales/Expenses/Inventory
-//  — see SaleController's class doc comment. Editing here also
-//  resets the depreciation clock (see update()) since the asset's
-//  cost/useful-life basis just changed.
+//  — see SaleController's class doc comment. Editing the cost, date
+//  or useful life re-posts the depreciation from the new figures
+//  straight away (see update()).
 // ══════════════════════════════════════════════════════════════════
 class EquipmentPurchaseController extends Controller
 {
     public function __construct(
         private readonly PaymentRecorderService $paymentRecorder,
         private readonly JournalService $journal,
+        private readonly DepreciationService $depreciation,
+        private readonly OpeningBalanceService $openingBalances,
+        private readonly CashBalanceGuard $cash,
     ) {}
 
     public function index(): Response
@@ -99,7 +109,7 @@ class EquipmentPurchaseController extends Controller
         $data = $request->validated();
 
         $qty    = (float) ($data['qty'] ?? 1);
-        $amount = round($qty * $data['unit_price'], 2);
+        $amount = FinancialRules::money($qty * $data['unit_price']);
 
         $dueDate  = null;
         $schedule = [];
@@ -115,7 +125,7 @@ class EquipmentPurchaseController extends Controller
 
         // Had no transaction either — same fix as
         // ExpenseController::store().
-        DB::transaction(function () use ($data, $qty, $amount, $dueDate, $schedule) {
+        $this->cash->run(auth()->user()->company_id, function () use ($data, $qty, $amount, $dueDate, $schedule) {
             $purchase = EquipmentPurchase::create([
                 'vendor_id'         => $data['vendor_id'],
                 'category_id'       => $data['category_id'],
@@ -141,50 +151,137 @@ class EquipmentPurchaseController extends Controller
             if ($payment) {
                 $this->journal->postBillPayment($payment);
             }
-        });
+        }, 'amount_now');
 
         return back()->with('success', 'Equipment purchase recorded.');
     }
 
     /**
-     * Edit an existing purchase. Because the cost and/or category
-     * (and therefore useful life) can change, this resets the
-     * depreciation clock — any depreciation already posted is
-     * reversed (reverseEntriesFor() catches it since it shares
-     * source = this purchase, same as the invoice entry) and
-     * accumulated_depreciation/last_depreciated_through are cleared,
-     * so RunDepreciation recomputes cleanly from the new figures on
-     * its next run. Payments are left untouched, as elsewhere.
+     * Edit an equipment purchase.
+     *
+     * A change that leaves the cost, the date and the useful life as
+     * they were (a new name, another vendor or category with the same
+     * life) touches no ledger entry: the depreciation already posted is
+     * still right. It used to reverse every entry and zero the
+     * accumulated depreciation, so the balance sheet showed the asset at
+     * full cost until the next day's catch-up (audit F12).
+     *
+     * A change to the cost, the date or the useful life reverses the
+     * purchase and every depreciation month, then posts them again from
+     * the new figures straight away, inside the same lock the daily
+     * catch-up takes. Payments are left untouched, as elsewhere.
+     *
+     * Equipment from the Opening Balance screen keeps its opening
+     * entry against Owner's Equity and the depreciation it had already
+     * taken before the opening date (audit F1).
      */
     public function update(UpdateEquipmentPurchaseRequest $request, EquipmentPurchase $equipmentPurchase): RedirectResponse
     {
         $data = $request->validated();
 
-        $qty    = (float) ($data['qty'] ?? 1);
-        $amount = round($qty * $data['unit_price'], 2);
+        $qty        = (float) ($data['qty'] ?? 1);
+        $amount     = FinancialRules::money($qty * $data['unit_price']);
+        $usefulLife = $this->usefulLifeFor($data['category_id']);
 
-        DB::transaction(function () use ($equipmentPurchase, $data, $qty, $amount) {
-            $this->journal->reverseEntriesFor($equipmentPurchase);
+        $figuresChanged = abs($amount - (float) $equipmentPurchase->amount) > FinancialRules::AMOUNT_TOLERANCE
+            || $data['date'] !== $equipmentPurchase->date->toDateString()
+            || $usefulLife !== (int) $equipmentPurchase->useful_life_years;
 
-            $equipmentPurchase->update([
-                'vendor_id'                => $data['vendor_id'],
-                'category_id'              => $data['category_id'],
-                'name'                     => $data['name'],
-                'qty'                      => $qty,
-                'unit_price'               => $data['unit_price'],
-                'amount'                   => $amount,
-                'date'                     => $data['date'],
-                // Correctable now — see the note in the Update*Request.
-                'due_date'                 => array_key_exists('due_date', $data) ? $data['due_date'] : $equipmentPurchase->due_date,
-                'useful_life_years'        => $this->usefulLifeFor($data['category_id']),
-                'accumulated_depreciation' => 0,
-                'last_depreciated_through' => null,
-            ]);
+        $attributes = [
+            // The Opening Balance screen files opening equipment under
+            // its own system vendor: it was never bought from anyone.
+            'vendor_id'         => $equipmentPurchase->is_opening_balance ? $equipmentPurchase->vendor_id : $data['vendor_id'],
+            'category_id'       => $data['category_id'],
+            'name'              => $data['name'],
+            'qty'               => $qty,
+            'unit_price'        => $data['unit_price'],
+            'amount'            => $amount,
+            'date'              => $data['date'],
+            // Correctable now — see the note in the Update*Request.
+            'due_date'          => array_key_exists('due_date', $data) ? $data['due_date'] : $equipmentPurchase->due_date,
+            'useful_life_years' => $usefulLife,
+        ];
 
-            $this->journal->postEquipmentPurchaseInvoice($equipmentPurchase->fresh());
+        if (! $figuresChanged) {
+            $equipmentPurchase->update($attributes);
+            $this->paymentRecorder->rescaleInstallments($equipmentPurchase->fresh());
+
+            return back()->with('success', 'Equipment purchase updated.');
+        }
+
+        $companyId = (int) $equipmentPurchase->company_id;
+
+        $this->depreciation->withCompanyLock($companyId, function () use ($equipmentPurchase, $attributes) {
+            DB::transaction(function () use ($equipmentPurchase, $attributes) {
+                $purchase = EquipmentPurchase::query()->lockForUpdate()->findOrFail($equipmentPurchase->id);
+
+                [$accumulated, $depreciatedThrough] = $purchase->is_opening_balance
+                    ? $this->openingDepreciationAfterEdit($purchase, $attributes)
+                    : [0.0, null];
+
+                $this->journal->reverseEntriesFor($purchase);
+
+                $purchase->update($attributes + [
+                    'accumulated_depreciation' => $accumulated,
+                    'last_depreciated_through' => $depreciatedThrough,
+                ]);
+
+                $fresh = $purchase->fresh();
+
+                if ($fresh->is_opening_balance) {
+                    $this->journal->postOpeningBalanceEquipment($fresh);
+                } else {
+                    $this->journal->postEquipmentPurchaseInvoice($fresh);
+                }
+
+                $this->depreciation->catchUpAsset($fresh, Carbon::today());
+                $this->paymentRecorder->rescaleInstallments($fresh);
+            });
         });
 
         return back()->with('success', 'Equipment purchase updated.');
+    }
+
+    /**
+     * The depreciation an opening asset had already taken before the
+     * company started using the app, for its new figures. It is the
+     * stored total minus the months the app has posted since, scaled
+     * by the new cost over the old one.
+     *
+     * @return array{0: float, 1: ?string}
+     */
+    private function openingDepreciationAfterEdit(EquipmentPurchase $purchase, array $attributes): array
+    {
+        $postedByApp = (float) DB::table('journal_lines')
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->where('journal_entries.source_type', EquipmentPurchase::class)
+            ->where('journal_entries.source_id', $purchase->id)
+            ->where('accounts.code', Account::DEPRECIATION_EXPENSE)
+            ->selectRaw('COALESCE(SUM(journal_lines.debit) - SUM(journal_lines.credit), 0) as net')
+            ->value('net');
+
+        $beforeApp = max(0.0, round((float) $purchase->accumulated_depreciation - $postedByApp, 2));
+
+        // A corrected cost scales what was taken before the app in the
+        // same proportion: 12,000 on a 30,000 van becomes 14,400 when
+        // the van really cost 36,000 (decision 2026-12-08).
+        $oldCost = (float) $purchase->amount;
+        if ($oldCost > 0) {
+            $beforeApp = round($beforeApp * (float) $attributes['amount'] / $oldCost, 2);
+        }
+
+        $openingDate = OpeningBalance::query()
+            ->where('company_id', $purchase->company_id)
+            ->value('opening_date');
+
+        return $this->openingBalances->openingDepreciation(
+            (float) $attributes['amount'],
+            (int) $attributes['useful_life_years'],
+            $attributes['date'],
+            $openingDate ? Carbon::parse($openingDate)->toDateString() : $attributes['date'],
+            $beforeApp,
+        );
     }
 
     public function destroy(EquipmentPurchase $equipmentPurchase): RedirectResponse

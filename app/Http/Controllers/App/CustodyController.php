@@ -10,6 +10,7 @@ use App\Models\Category;
 use App\Models\Custody;
 use App\Models\PaymentChannel;
 use App\Models\Vendor;
+use App\Services\CashBalanceGuard;
 use App\Services\JournalService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +39,7 @@ class CustodyController extends Controller
 {
     public function __construct(
         private readonly JournalService $journal,
+        private readonly CashBalanceGuard $cash,
     ) {}
 
     public function index(): Response
@@ -85,7 +87,7 @@ class CustodyController extends Controller
         // failure there left a custody on the books with nothing in
         // the general ledger. Same fix as SaleController::store() and
         // settle() below.
-        DB::transaction(function () use ($data) {
+        $this->cash->run(auth()->user()->company_id, function () use ($data) {
             $custody = Custody::create([
                 'holder_id'  => $data['holder_id'],
                 'amount'     => $data['amount'],
@@ -121,7 +123,10 @@ class CustodyController extends Controller
 
         $data = $request->validated();
 
-        DB::transaction(function () use ($custody, $data) {
+        $this->cash->run(auth()->user()->company_id, function () use ($custody, $data) {
+            // Checked again under the lock: settled at the same moment (audit F8).
+            abort_if($custody->refresh()->settled, 422, 'A settled custody cannot be edited.');
+
             $this->journal->reverseEntriesFor($custody);
             $custody->payments()->delete();
 
@@ -143,7 +148,7 @@ class CustodyController extends Controller
             ]);
 
             $this->journal->postCustodyGiven($custody->fresh());
-        });
+        }, 'amount', 'errors.cash_not_enough_edit');
 
         return back()->with('success', 'Custody updated.');
     }
@@ -168,7 +173,7 @@ class CustodyController extends Controller
         // together cannot both get through either.
         $alreadySettled = false;
 
-        DB::transaction(function () use (&$custody, $data, &$alreadySettled) {
+        $this->cash->run(auth()->user()->company_id, function () use (&$custody, $data, &$alreadySettled) {
             $custody = Custody::query()->whereKey($custody->id)->lockForUpdate()->firstOrFail();
 
             if ($custody->settled) {
@@ -201,7 +206,7 @@ class CustodyController extends Controller
             }
 
             $this->journal->postCustodySettlement($custody);
-        });
+        }, 'settlement_date', 'errors.cash_not_enough_edit');
 
         if ($alreadySettled) {
             return back()->with('error', __('errors.custody_already_settled'));
@@ -219,7 +224,7 @@ class CustodyController extends Controller
     {
         $this->authorizeDelete();
 
-        DB::transaction(function () use ($custody) {
+        $this->cash->run(auth()->user()->company_id, function () use ($custody) {
             $this->logDeletion(
                 $custody,
                 "Custody #{$custody->id} — ".($custody->holder?->name ?? 'Unknown holder').' — '.number_format((float) $custody->amount, 2),
@@ -230,7 +235,7 @@ class CustodyController extends Controller
             $custody->settlementLines()->delete();
             $custody->payments()->delete();
             $custody->delete();
-        });
+        }, 'amount', 'errors.cash_not_enough_delete');
 
         return back()->with('success', 'Custody deleted.');
     }

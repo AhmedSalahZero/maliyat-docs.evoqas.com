@@ -52,10 +52,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // had a crontab line calling schedule:run, and if that line
         // was missing it silently never posted at all.
         //
-        // The work happens in terminate(), after the response has
-        // gone out, so the user never waits for it. On every request
-        // but the day's first it is a single date comparison against
-        // data HandleInertiaRequests has already loaded.
+        // The work happens before the page is built, so the first
+        // page of the day already shows what fell due (audit F11).
+        // On every request but the day's first it is a single date
+        // comparison against the signed-in user's company.
         $middleware->web(append: [
             PostDueDepreciation::class,
         ]);

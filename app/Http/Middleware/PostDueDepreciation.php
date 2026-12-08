@@ -33,9 +33,11 @@ use Symfony\Component\HttpFoundation\Response;
 //  RecurringExpenseService::postDueOccurrences(). Each job is
 //  wrapped separately, so one failing never stops the other.
 //
-//  Note it runs AFTER the response is sent (terminate), so the
-//  catch-up never delays the page. The date guard means the whole
-//  thing is skipped on all but the first request of the day.
+//  It runs BEFORE the page is built (audit F11). It used to run
+//  after the response was sent, so the first page opened after a
+//  quiet month showed that month without its rent and depreciation.
+//  The first request of the day waits for the catch-up; the date
+//  guard skips the whole thing on every later request.
 // ══════════════════════════════════════════════════════════════════
 class PostDueDepreciation
 {
@@ -46,14 +48,12 @@ class PostDueDepreciation
 
     public function handle(Request $request, Closure $next): Response
     {
+        $this->catchUp($request);
+
         return $next($request);
     }
 
-    /**
-     * Laravel calls this once the response is already on its way to
-     * the browser, so the user waits for none of it.
-     */
-    public function terminate(Request $request, Response $response): void
+    private function catchUp(Request $request): void
     {
         $company = $this->companyDueToday($request);
 
@@ -65,10 +65,17 @@ class PostDueDepreciation
         // company is not re-attempted on every single page load for
         // the rest of the day — it retries tomorrow, and any months
         // that did post are already saved against their own asset.
+        $checkedBefore = $company->depreciation_checked_on;
         $company->forceFill(['depreciation_checked_on' => Carbon::today()->toDateString()])->save();
 
         try {
-            $this->depreciation->catchUpCompany($company);
+            // Another request holds the depreciation lock (a second tab, or
+            // an equipment edit), so nothing was checked here. Give the day
+            // back, so the next page tries again instead of leaving the
+            // month's depreciation out of today's reports (audit F11).
+            if ($this->depreciation->catchUpCompany($company) === -1) {
+                $company->forceFill(['depreciation_checked_on' => $checkedBefore])->save();
+            }
         } catch (\Throwable $e) {
             // Depreciation is backend bookkeeping. A failure here
             // must never take down the page the user asked for.
@@ -106,8 +113,8 @@ class PostDueDepreciation
             return null;
         }
 
-        // Already loaded by HandleInertiaRequests, so this costs
-        // nothing on the 99% of requests that stop here.
+        // One date comparison on the user's company, so the 99% of
+        // requests that stop here pay almost nothing.
         if ($company->depreciation_checked_on?->isSameDay(Carbon::today())) {
             return null;
         }

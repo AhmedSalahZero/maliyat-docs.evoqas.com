@@ -38,6 +38,9 @@ class DepreciationService
     /** How long one company's catch-up may hold its lock. */
     private const LOCK_SECONDS = 120;
 
+    /** How long an edit waits for a running catch-up to finish. */
+    private const EDIT_WAIT_SECONDS = 15;
+
     public function __construct(
         private readonly JournalService $journal,
     ) {}
@@ -69,6 +72,24 @@ class DepreciationService
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Run $work while holding the same per-company lock the daily
+     * catch-up takes, so an edit that reverses and re-posts an asset's
+     * depreciation never interleaves with that catch-up posting the
+     * same month (audit F12). Waits a few seconds for a catch-up that
+     * is already running rather than failing the edit.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    public function withCompanyLock(int $companyId, callable $work): mixed
+    {
+        return Cache::lock("depreciation:company:{$companyId}", self::LOCK_SECONDS)
+            ->block(self::EDIT_WAIT_SECONDS, $work);
     }
 
     /**

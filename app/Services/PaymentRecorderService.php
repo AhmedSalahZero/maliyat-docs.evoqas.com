@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Payment;
+use App\Support\FinancialRules;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
@@ -80,6 +81,36 @@ class PaymentRecorderService
         }
 
         return $schedule;
+    }
+
+    /**
+     * Spread what a record owes now over its existing installments,
+     * keeping their number and due dates (audit F4). Called after an
+     * edit or a return changes the total; without it the schedule
+     * still added up to the original total. A record with no
+     * installments is left alone.
+     */
+    public function rescaleInstallments(Model $payable): void
+    {
+        $installments = $payable->installments()->orderBy('sequence')->get();
+
+        if ($installments->isEmpty()) {
+            return;
+        }
+
+        $total = round((float) $payable->amount - (float) ($payable->returns_applied ?? 0), 2);
+        $count = $installments->count();
+        $each  = round($total / $count, 2);
+        $allocated = 0.0;
+
+        foreach ($installments->values() as $i => $installment) {
+            $amount = $i === $count - 1 ? round($total - $allocated, 2) : $each;
+            $allocated = round($allocated + $amount, 2);
+
+            if (abs((float) $installment->amount - $amount) > FinancialRules::AMOUNT_TOLERANCE) {
+                $installment->update(['amount' => $amount]);
+            }
+        }
     }
 
     /**

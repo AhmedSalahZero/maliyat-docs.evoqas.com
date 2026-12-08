@@ -10,6 +10,7 @@ use App\Models\Category;
 use App\Models\Expense;
 use App\Models\PaymentChannel;
 use App\Models\Vendor;
+use App\Services\CashBalanceGuard;
 use App\Services\JournalService;
 use App\Services\PaymentRecorderService;
 use App\Services\RecurringExpenseService;
@@ -41,6 +42,7 @@ class ExpenseController extends Controller
         private readonly PaymentRecorderService $paymentRecorder,
         private readonly RecurringExpenseService $recurringExpenses,
         private readonly JournalService $journal,
+        private readonly CashBalanceGuard $cash,
     ) {}
 
     public function index(): Response
@@ -118,7 +120,7 @@ class ExpenseController extends Controller
         // This method had no transaction at all — the expense, its
         // ledger entry and its opening payment were three separate
         // commits. See the note in SaleController::store().
-        DB::transaction(function () use ($data, $dueDate, $schedule) {
+        $this->cash->run(auth()->user()->company_id, function () use ($data, $dueDate, $schedule) {
             $expense = Expense::create([
                 // Cash Expense submits no vendor_id at all — filed
                 // under the one reusable "Cash Vendor" instead of
@@ -145,7 +147,7 @@ class ExpenseController extends Controller
             if ($payment) {
                 $this->journal->postBillPayment($payment);
             }
-        });
+        }, 'amount_now');
 
         return back()->with('success', 'Expense recorded.');
     }
@@ -168,10 +170,11 @@ class ExpenseController extends Controller
                 'amount'      => $data['amount'],
                 // Correctable now — see the note in the Update*Request.
                 'due_date'    => array_key_exists('due_date', $data) ? $data['due_date'] : $expense->due_date,
-                'is_production_labor' => (bool) ($data['is_production_labor'] ?? false),
+                'is_production_labor' => ! $expense->is_opening_balance && (bool) ($data['is_production_labor'] ?? false),
             ]);
 
             $this->postExpenseJournal($expense->fresh());
+            $this->paymentRecorder->rescaleInstallments($expense->fresh());
         });
 
         return back()->with('success', 'Expense updated.');
@@ -203,7 +206,7 @@ class ExpenseController extends Controller
 
     public function storeRecurring(StoreRecurringExpenseRequest $request): RedirectResponse
     {
-        $this->recurringExpenses->createSeries($request->validated());
+        $this->cash->run(auth()->user()->company_id, fn () => $this->recurringExpenses->createSeries($request->validated()), 'amount_now');
 
         return back()->with('success', 'Recurring expense set up.');
     }
@@ -237,6 +240,16 @@ class ExpenseController extends Controller
      */
     private function postExpenseJournal(Expense $expense): void
     {
+        // A supplier's opening balance was owed before the company
+        // started using the app. Corrected here, it stays against
+        // Owner's Equity as the Opening Balance screen booked it; it
+        // is not an expense of this period (audit F1).
+        if ($expense->is_opening_balance) {
+            $this->journal->postOpeningBalancePayable($expense);
+
+            return;
+        }
+
         if (! $expense->is_production_labor) {
             $this->journal->postExpenseInvoice($expense);
 

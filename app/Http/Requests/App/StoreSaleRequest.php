@@ -4,6 +4,7 @@ namespace App\Http\Requests\App;
 
 use App\Http\Requests\Concerns\GuardsDocumentTotal;
 use App\Http\Requests\Concerns\GuardsStockLevels;
+use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -17,7 +18,7 @@ use Illuminate\Validation\Rule;
 // ══════════════════════════════════════════════════════════════════
 class StoreSaleRequest extends FormRequest
 {
-    use GuardsDocumentTotal, GuardsStockLevels;
+    use GuardsDocumentTotal, GuardsStockLevels, RevalidatesUnderLock;
 
     public function authorize(): bool
     {

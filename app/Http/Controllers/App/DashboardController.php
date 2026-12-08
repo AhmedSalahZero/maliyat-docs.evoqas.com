@@ -223,6 +223,8 @@ class DashboardController extends Controller
                 // Opening stock/equipment is owned, not owed — see
                 // PaymentController::openBills().
                 ->when($table !== 'expenses', fn ($q) => $q->where('is_opening_balance', false))
+                // A future recurring occurrence is not a bill yet (audit F9).
+                ->when($table === 'expenses', fn ($q) => $q->whereRaw(Expense::bookedSql()))
                 ->whereRaw($this->unsettledCondition($table, $model), [$companyId])
                 ->count();
         }
@@ -264,7 +266,8 @@ class DashboardController extends Controller
      *    fit on the chart still draws a full circle instead of a
      *    wedge that quietly stops partway round.
      *  - `sku_sales_total`: the TRUE total across every item with a
-     *    sale line in the period, not just whichever ones made either
+     *    sale line in the period, less what came back on sales
+     *    returns in the period, not just whichever ones made either
      *    list above. The donut's center label reads from this, not
      *    from summing `sku_sales_chart` — previously the donut's
      *    total WAS that sum, so a company selling more than
@@ -310,7 +313,38 @@ class DashboardController extends Controller
             ->orderByDesc('value')
             ->get();
 
-        $total = round((float) $rows->sum('value'), 2);
+        // Goods returned in the period come off their item, dated by
+        // the return, the same way the P&L revenue breakdown does it,
+        // so the donut total matches the P&L (audit F17).
+        $returned = DB::table('sale_return_lines')
+            ->join('sale_returns', 'sale_returns.id', '=', 'sale_return_lines.sale_return_id')
+            ->where('sale_returns.company_id', $companyId)
+            ->whereNotNull('sale_return_lines.item_id')
+            ->whereBetween('sale_returns.date', [$from, $to])
+            ->groupBy('sale_return_lines.item_id')
+            ->select([
+                'sale_return_lines.item_id',
+                DB::raw('COALESCE(SUM(sale_return_lines.qty * sale_return_lines.qty_per_uom), 0) AS volume'),
+                DB::raw('COALESCE(SUM(sale_return_lines.line_total), 0) AS value'),
+            ])
+            ->get()
+            ->keyBy('item_id');
+
+        $total = round((float) $rows->sum('value') - (float) $returned->sum('value'), 2);
+
+        // An item whose returns cancel its sales has nothing to show
+        // on the leaderboards or the donut; it still counts in $total.
+        $rows = $rows
+            ->map(function ($row) use ($returned) {
+                $back = $returned->get($row->id);
+                $row->volume = (float) $row->volume - (float) ($back->volume ?? 0);
+                $row->value = (float) $row->value - (float) ($back->value ?? 0);
+
+                return $row;
+            })
+            ->filter(fn ($row) => $row->value > FinancialRules::AMOUNT_TOLERANCE)
+            ->sortByDesc('value')
+            ->values();
 
         $mapRow = fn ($row) => [
             'id'           => (int) $row->id,
@@ -421,12 +455,16 @@ class DashboardController extends Controller
             WHERE s2.customer_id = customers.id
               AND s2.company_id = sales.company_id
               AND s2.date BETWEEN ? AND ?
+              AND s2.is_opening_balance = 0
         ), 0)";
 
         return DB::table('sales')
             ->join('customers', 'customers.id', '=', 'sales.customer_id')
             ->where('sales.company_id', $companyId)
             ->whereBetween('sales.date', [$from, $to])
+            // An opening balance is money owed from before the app, not
+            // a purchase in this period (audit F18).
+            ->where('sales.is_opening_balance', false)
             ->groupBy('customers.id', 'customers.name', 'sales.company_id')
             ->select([
                 'customers.id',
@@ -464,12 +502,17 @@ class DashboardController extends Controller
                     ->where('company_id', $companyId)
                     ->whereBetween('date', [$from, $to])
                     ->whereNotNull('vendor_id')
+                    // Not owed yet (audit F9), and an opening balance is
+                    // money owed from before, not spending (audit F18).
+                    ->whereRaw(Expense::bookedSql())
+                    ->where('is_opening_balance', false)
                     ->select(['vendor_id', 'amount', DB::raw('0 AS volume')])
                     ->unionAll(
                         DB::table('inventory_purchases')
                             ->where('company_id', $companyId)
                             ->whereBetween('date', [$from, $to])
                             ->whereNotNull('vendor_id')
+                            ->where('is_opening_balance', false)
                             ->select([
                                 'vendor_id',
                                 'amount',
@@ -484,6 +527,7 @@ class DashboardController extends Controller
                             ->where('company_id', $companyId)
                             ->whereBetween('date', [$from, $to])
                             ->whereNotNull('vendor_id')
+                            ->where('is_opening_balance', false)
                             ->select(['vendor_id', 'amount', DB::raw('0 AS volume')])
                     ),
                 'purchases'

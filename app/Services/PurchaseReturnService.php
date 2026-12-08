@@ -6,6 +6,7 @@ use App\Models\InventoryPurchase;
 use App\Models\InventoryPurchaseLine;
 use App\Models\PurchaseReturn;
 use App\Models\PurchaseReturnLine;
+use App\Support\FinancialRules;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -42,6 +43,7 @@ class PurchaseReturnService
         private readonly JournalService $journal,
         private readonly MovingAverageCostingService $costing,
         private readonly StockTimeline $timeline,
+        private readonly PaymentRecorderService $paymentRecorder,
     ) {}
 
     /**
@@ -254,6 +256,7 @@ class PurchaseReturnService
 
             $this->journal->postPurchaseReturn($return);
             $purchase->refreshReturnsApplied();
+            $this->paymentRecorder->rescaleInstallments($purchase->fresh());
 
             $date = $return->date->toDateString();
             foreach ($return->lines()->whereNotNull('item_id')->pluck('item_id')->unique() as $itemId) {
@@ -281,7 +284,10 @@ class PurchaseReturnService
             $return->lines()->delete();
             $return->delete();
 
-            $purchase?->refreshReturnsApplied();
+            if ($purchase) {
+                $purchase->refreshReturnsApplied();
+                $this->paymentRecorder->rescaleInstallments($purchase->fresh());
+            }
 
             foreach ($itemIds as $itemId) {
                 $this->costing->onItemMovementChanged($companyId, (int) $itemId, $date);
@@ -299,6 +305,6 @@ class PurchaseReturnService
             return max(0.0, round($lineValue - $valueReturnedBefore, 2));
         }
 
-        return round($lineValue * $qty / $lineQty, 2);
+        return FinancialRules::money($lineValue * $qty / $lineQty);
     }
 }
