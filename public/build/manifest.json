@@ -1,16 +1,4 @@
 {
-  "../maliyat-docs.evoqas.com/node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.ttf": {
-    "file": "assets/tabler-icons-DSK2_1ka.ttf",
-    "src": "../maliyat-docs.evoqas.com/node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.ttf"
-  },
-  "../maliyat-docs.evoqas.com/node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff": {
-    "file": "assets/tabler-icons-KWc1JFMo.woff",
-    "src": "../maliyat-docs.evoqas.com/node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff"
-  },
-  "../maliyat-docs.evoqas.com/node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff2": {
-    "file": "assets/tabler-icons-CKaxJfX3.woff2",
-    "src": "../maliyat-docs.evoqas.com/node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff2"
-  },
   "_AdminLayout-ZPCjixwA.js": {
     "file": "assets/AdminLayout-ZPCjixwA.js",
     "name": "AdminLayout",
@@ -215,6 +203,18 @@
   "_useScrollToForm-CM-KDEjW.js": {
     "file": "assets/useScrollToForm-CM-KDEjW.js",
     "name": "useScrollToForm"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.ttf": {
+    "file": "assets/tabler-icons-DSK2_1ka.ttf",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.ttf"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff": {
+    "file": "assets/tabler-icons-KWc1JFMo.woff",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff"
+  },
+  "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff2": {
+    "file": "assets/tabler-icons-CKaxJfX3.woff2",
+    "src": "node_modules/@tabler/icons-webfont/dist/fonts/tabler-icons.woff2"
   },
   "resources/css/app.css": {
     "file": "assets/app-smt8VQRb.css",
