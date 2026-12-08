@@ -327,6 +327,9 @@ function paginationLabel(label) {
             <button type="button" class="btn btn-ghost btn-sm" @click="importOpen = true">
                 {{ t('import_btn') }}
             </button>
+            <a :href="route('app.imports.template', props.tab)" class="btn btn-ghost btn-sm" download>
+                {{ t('import_download_template') }}
+            </a>
         </div>
 
         <div class="report-table-wrap card card--primary">
@@ -518,6 +521,9 @@ function paginationLabel(label) {
                 <button type="button" class="btn btn-ghost btn-sm" @click="categoriesImportOpen = true">
                     {{ t('import_btn') }}
                 </button>
+                <a :href="route('app.imports.template', 'categories')" class="btn btn-ghost btn-sm" download>
+                    {{ t('import_download_template') }}
+                </a>
             </div>
 
             <table class="report-table">
@@ -636,6 +642,19 @@ function paginationLabel(label) {
 }
 
 .lookup-name { font-weight: 600; }
+
+/* The tables sit inside a tinted card, so the shared white header
+   (app.css .report-table th) showed as a white strip. The header
+   takes the card's colour instead; it stays opaque for the sticky
+   position. */
+.card .report-table th {
+    background: var(--color-primary-soft);
+    color: var(--color-text-secondary);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 10px 8px;
+    border-bottom: 2px solid var(--color-border);
+}
 
 .lookup-toolbar {
     display: flex;

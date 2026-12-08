@@ -344,6 +344,28 @@ class ExcelImportTest extends TestCase
         $this->assertSame(0, ImportRun::count());
     }
 
+    // A file dropped on the dialog skips the picker's .xlsx filter, so
+    // this refusal is what an Arabic user reads.
+    public function test_a_refused_file_is_explained_in_arabic(): void
+    {
+        $this->user->update(['language' => 'ar']);
+
+        $files = [
+            UploadedFile::fake()->create('list.csv', 5, 'text/csv'),
+            UploadedFile::fake()->create('big.xlsx', 6000, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+        ];
+
+        foreach ($files as $file) {
+            $messages = $this->upload('owners', $file)->assertUnprocessable()->json('errors.file');
+
+            $this->assertNotEmpty($messages);
+            foreach ($messages as $message) {
+                $this->assertMatchesRegularExpression('/\p{Arabic}/u', $message);
+                $this->assertDoesNotMatchRegularExpression('/[A-Za-z]/', str_replace(['xlsx', 'xls'], '', $message), $message);
+            }
+        }
+    }
+
     public function test_an_unknown_list_is_not_found(): void
     {
         $this->upload('opening-balance', $this->xlsx(['Name'], [['x']]))->assertNotFound();

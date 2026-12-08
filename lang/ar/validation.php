@@ -39,6 +39,12 @@ return [
     'boolean'       => 'يجب أن يكون :attribute صح أو خطأ.',
     'current_password' => 'كلمة المرور الحالية غير صحيحة.',
 
+    // File uploads (Excel import, ImportUploadRequest).
+    'file'       => 'يجب أن يكون :attribute ملفاً.',
+    'uploaded'   => 'تعذّر رفع :attribute. جرّب ملفاً أصغر.',
+    'mimes'      => 'يجب أن يكون :attribute من نوع: :values.',
+    'extensions' => 'يجب أن يكون :attribute من نوع: :values.',
+
     'min' => [
         'numeric' => 'يجب ألا يقل :attribute عن :min.',
         'string'  => 'يجب ألا يقل :attribute عن :min حرفاً.',
@@ -49,6 +55,7 @@ return [
         'numeric' => 'يجب ألا يزيد :attribute عن :max.',
         'string'  => 'يجب ألا يزيد :attribute عن :max حرفاً.',
         'array'   => 'يجب ألا يزيد :attribute عن :max عنصراً.',
+        'file'    => 'يجب ألا يزيد حجم :attribute عن :max كيلوبايت.',
     ],
 
     'after_or_equal'  => 'يجب أن يكون :attribute في :date أو بعده.',

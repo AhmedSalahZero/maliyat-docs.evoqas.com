@@ -6,7 +6,8 @@
 //  <ImportExcelDialog v-model:open="importOpen" entity="customers" />
 //
 //  Excel import for one settings list (App\Http\Controllers\App\
-//  ImportController): download the template, upload it, then follow
+//  ImportController): upload the filled template (its download
+//  button sits on the page next to "Import from Excel"), then follow
 //  the queued job (ProcessImportJob) until it ends.
 //
 //  The file is saved only if every row passes. When it does not,
@@ -20,6 +21,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 import axios from 'axios';
+import FormInstructions from '@/Components/App/FormInstructions.vue';
 import { useAppTranslations } from '@/composables/useAppTranslations';
 
 const props = defineProps({
@@ -38,7 +40,8 @@ const file        = ref(null);
 const fileInput   = ref(null);
 const uploading   = ref(false);
 const uploadError = ref('');
-const run         = ref(null);   // ImportRun::toStatusArray()
+const dragOver    = ref(false);
+const run        = ref(null);   // ImportRun::toStatusArray()
 const pollStopped = ref(false);  // gave up waiting; the run may still finish
 
 let pollTimer = null;
@@ -111,6 +114,23 @@ function reset() {
 function onFileChange(event) {
     file.value = event.target.files?.[0] ?? null;
     uploadError.value = '';
+}
+
+// A dropped file skips the input's accept filter; a wrong type is
+// refused by the server (422) and its message shows here.
+function onDrop(event) {
+    dragOver.value = false;
+    const dropped = event.dataTransfer?.files?.[0];
+    if (!dropped) return;
+    file.value = dropped;
+    uploadError.value = '';
+    if (fileInput.value) fileInput.value.value = '';
+}
+
+function fileSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 async function upload() {
@@ -263,24 +283,49 @@ onBeforeUnmount(() => {
                 <div class="modal-sheet__handle"></div>
                 <h2 class="import-title">{{ title }}</h2>
 
-                <!-- Step 1 and 2: template, then upload -->
+                <!-- Before upload: how-to and file -->
                 <template v-if="!run">
-                    <ol class="import-steps">
-                        <li>
-                            <p>{{ t('import_step_template') }}</p>
-                            <a :href="route('app.imports.template', props.entity)" class="btn btn-ghost btn-sm" download>
-                                {{ t('import_download_template') }}
-                            </a>
-                        </li>
-                        <li>
-                            <p>{{ t('import_step_upload') }}</p>
-                            <label class="import-file">
-                                <input ref="fileInput" type="file" accept=".xlsx,.xls" :aria-label="t('import_file_label')" @change="onFileChange">
-                            </label>
-                        </li>
-                    </ol>
+                    <FormInstructions
+                        form-key="import"
+                        :steps="['howto_import_1', 'howto_import_2', 'howto_import_3', 'howto_import_4']"
+                    />
 
+                    <label
+                        class="import-drop"
+                        :class="{ 'import-drop--over': dragOver, 'import-drop--chosen': file }"
+                        @dragover.prevent="dragOver = true"
+                        @dragleave="dragOver = false"
+                        @drop.prevent="onDrop"
+                    >
+                        <input
+                            ref="fileInput"
+                            class="import-drop__input"
+                            type="file"
+                            accept=".xlsx,.xls"
+                            :aria-label="t('import_file_label')"
+                            @change="onFileChange"
+                        >
+                        <span class="import-drop__icon" aria-hidden="true">
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                                <polyline points="14 3 14 8 19 8" />
+                                <line x1="9" y1="13" x2="15" y2="17" />
+                                <line x1="15" y1="13" x2="9" y2="17" />
+                            </svg>
+                        </span>
+                        <template v-if="file">
+                            <span class="import-drop__name" dir="auto">{{ file.name }}</span>
+                            <span class="import-drop__hint">{{ fileSize(file.size) }} · <span class="import-drop__link">{{ t('import_change_file') }}</span></span>
+                        </template>
+                        <template v-else>
+                            <span class="import-drop__title">{{ t('import_choose_file') }}</span>
+                            <span class="import-drop__hint">{{ t('import_drop_hint') }}</span>
+                        </template>
+                    </label>
+
+                    <!-- Outside the how-to panel, which can stay collapsed. -->
                     <p class="form-hint">{{ t('import_rule_hint') }}</p>
+
                     <div v-if="uploadError" class="form-error" role="alert">{{ uploadError }}</div>
 
                     <div class="import-actions">
@@ -383,10 +428,43 @@ onBeforeUnmount(() => {
 .import-sheet { max-width: 640px; margin: 0 auto; max-height: 88vh; overflow-y: auto; }
 .import-title { font-family: var(--font-heading); font-size: 17px; font-weight: 700; margin-bottom: 14px; }
 
-.import-steps { padding-inline-start: 20px; margin: 0 0 12px; display: grid; gap: 14px; }
-.import-steps p { margin: 0 0 6px; font-size: 14px; color: var(--color-text-secondary); }
+.import-drop {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 22px 16px;
+    border: 2px dashed var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-alt);
+    text-align: center;
+    cursor: pointer;
+    transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
 
-.import-file input { max-width: 100%; font-size: 14px; }
+.import-drop:hover,
+.import-drop--over { border-color: var(--color-primary); background: var(--color-primary-soft); }
+
+.import-drop--chosen { border-style: solid; border-color: var(--color-primary); }
+
+/* Hidden but still focusable, so the keyboard reaches it; the ring
+   is drawn on the whole box instead. */
+.import-drop__input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+}
+
+.import-drop:focus-within { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+.import-drop__icon { color: var(--color-primary); margin-bottom: 4px; }
+.import-drop__title { font-size: 14.5px; font-weight: 600; color: var(--color-primary-dark); }
+.import-drop__name { font-size: 14.5px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }
+.import-drop__hint { font-size: 12.5px; color: var(--color-text-muted); }
+.import-drop__link { color: var(--color-primary); text-decoration: underline; }
 
 .import-actions { display: flex; gap: 10px; margin-top: 16px; }
 
