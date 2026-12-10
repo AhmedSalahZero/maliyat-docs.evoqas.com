@@ -139,6 +139,10 @@ return [
 
     // ── مرتجعات الكميات ───────────────────────────────────────
     'sale_return_recorded'     => 'تم تسجيل مرتجع المبيعات.',
+    'transfer_recorded'        => 'تم تسجيل التحويل.',
+    'transfer_deleted'         => 'تم حذف التحويل.',
+    'labor_closeout_recorded'  => 'تم إقفال تقدير العمالة.',
+    'labor_closeout_deleted'   => 'تم حذف الإقفال، وعاد تقدير العمالة منتظرا.',
     'sale_return_deleted'      => 'تم حذف مرتجع المبيعات.',
     'purchase_return_recorded' => 'تم تسجيل مرتجع المشتريات.',
     'purchase_return_deleted'  => 'تم حذف مرتجع المشتريات.',

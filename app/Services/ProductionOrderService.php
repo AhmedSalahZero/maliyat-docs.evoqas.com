@@ -336,6 +336,48 @@ class ProductionOrderService
     }
 
     /**
+     * Null, or why this run may not lose labor estimate. Payroll
+     * ticked "production labor" and close-outs ("Close out remaining
+     * labor estimate") settle the estimate in Production labor
+     * accrued (2200). Deleting the run, lowering its labor or moving
+     * it later must not leave more settled than estimated on any day
+     * (Cost of Goods Sold credited for wages that were never
+     * estimated).
+     *
+     * Refused only where the change itself takes that day below
+     * zero, and lower than it was: a day already short from older
+     * entries does not block an edit that does not make it worse.
+     *
+     * $newLabor/$newDate describe the run after the change; a delete
+     * passes 0 labor and $deleting, for its own refusal text.
+     */
+    public function laborSettledProblem(ProductionOrder $order, float $newLabor, string $newDate, bool $deleting = false): ?string
+    {
+        $newDate = \Illuminate\Support\Carbon::parse($newDate)->toDateString();
+        $oldLabor = (float) $order->labor_cost;
+        $oldDate  = $order->date->toDateString();
+
+        $balanceByDay = $this->journal->productionLaborBalanceByDay((int) $order->company_id);
+
+        $days = $balanceByDay->keys()->push($oldDate, $newDate)->unique()->sort()->values();
+        $before = 0.0;
+
+        foreach ($days as $day) {
+            $before = (float) ($balanceByDay[$day] ?? $before);
+            $after  = round($before - ($oldDate <= $day ? $oldLabor : 0.0) + ($newDate <= $day ? $newLabor : 0.0), 2);
+
+            if ($after < -\App\Support\FinancialRules::AMOUNT_TOLERANCE && $after < $before - \App\Support\FinancialRules::AMOUNT_TOLERANCE) {
+                return __($deleting ? 'errors.labor_settled_delete' : 'errors.labor_settled_edit', [
+                    'amount' => number_format(-$after, 2),
+                    'date'   => $day,
+                ]);
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Delete a production order: reverse its ledger entry and
      * remove the row (lines cascade-delete). Raw material stock and
      * the product's stock are both computed fresh from what

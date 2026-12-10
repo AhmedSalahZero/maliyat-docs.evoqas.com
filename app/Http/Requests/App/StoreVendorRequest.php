@@ -5,6 +5,7 @@ namespace App\Http\Requests\App;
 use App\Http\Requests\Concerns\NormalizesName;
 use App\Models\Vendor;
 use App\Rules\UniqueNameInCompany;
+use App\Rules\NotReservedName;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -30,6 +31,7 @@ class StoreVendorRequest extends FormRequest
                 // Suppliers and employees share one list, so the name
                 // must be new across both (same company only).
                 new UniqueNameInCompany(Vendor::class, $this->user()?->company_id, 'errors.duplicate_vendor'),
+                new NotReservedName(Vendor::SYSTEM_OPENING_NAME),
             ],
             'type' => ['required', Rule::in(['vendor', 'employee'])],
         ];

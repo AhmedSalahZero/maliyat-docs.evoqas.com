@@ -431,8 +431,9 @@ class ReportDataService
 
     /**
      * What payroll ticked "Production Labor" put into Cost of Goods
-     * Sold in the period beyond (or, negative, short of) the labour
-     * estimated on production runs.
+     * Sold in the period beyond the labour estimated on production
+     * runs, less any estimate released with "Close out remaining
+     * labor estimate" (negative).
      */
     private function productionLaborVariance(string $from, string $to): float
     {
@@ -440,7 +441,7 @@ class ReportDataService
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
             ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
             ->where('accounts.code', Account::COST_OF_GOODS_SOLD)
-            ->where('journal_entries.source_type', Expense::class)
+            ->whereIn('journal_entries.source_type', [Expense::class, \App\Models\ProductionLaborCloseout::class])
             ->whereBetween('journal_entries.date', [$from, $to])
             ->selectRaw('COALESCE(SUM(journal_lines.debit) - SUM(journal_lines.credit), 0) as net')
             ->value('net'), 2);

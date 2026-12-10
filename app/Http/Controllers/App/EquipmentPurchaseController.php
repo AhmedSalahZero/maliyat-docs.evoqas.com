@@ -97,7 +97,7 @@ class EquipmentPurchaseController extends Controller
             ]);
 
         return Inertia::render('App/EquipmentPurchases/Index', [
-            'vendors'         => Vendor::query()->orderBy('name')->get(['id', 'name']),
+            'vendors'         => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
             'categories'      => Category::query()->equipmentKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
             'paymentChannels' => PaymentChannel::query()->orderBy('name')->get(['id', 'name']),
             'purchases'       => $purchases,

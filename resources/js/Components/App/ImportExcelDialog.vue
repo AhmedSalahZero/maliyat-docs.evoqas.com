@@ -31,7 +31,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:open']);
 
-const { t } = useAppTranslations();
+const { t, locale } = useAppTranslations();
 
 const POLL_EVERY_MS = 1500;
 const POLL_FOR_MS   = 20 * 60 * 1000;
@@ -158,6 +158,10 @@ async function upload() {
         // chosen file stays selected to upload again once it ends.
         if ((response?.status === 409 || response?.status === 503) && response.data?.message) {
             uploadError.value = response.data.message;
+        } else if (response?.status === 429) {
+            // Too many uploads in a minute. The chosen file stays
+            // selected so the person can simply try again shortly.
+            uploadError.value = t('import_too_many');
         } else if (response?.status === 422) {
             uploadError.value = response.data?.errors?.file?.[0] ?? t('import_upload_error');
         } else {
@@ -289,6 +293,16 @@ onBeforeUnmount(() => {
                         form-key="import"
                         :steps="['howto_import_1', 'howto_import_2', 'howto_import_3', 'howto_import_4']"
                     />
+
+                    <!-- The template, right beside the file chooser: download it,
+                         fill it in, then choose or drop the file below. -->
+                    <a
+                        :href="route('app.imports.template', { entity: props.entity, lang: locale })"
+                        class="btn btn-ghost btn-block import-template-btn"
+                        download
+                    >
+                        {{ t('import_download_template') }}
+                    </a>
 
                     <label
                         class="import-drop"
@@ -426,6 +440,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .import-sheet { max-width: 640px; margin: 0 auto; max-height: 88vh; overflow-y: auto; }
+.import-template-btn { margin-bottom: 10px; text-align: center; }
 .import-title { font-family: var(--font-heading); font-size: 17px; font-weight: 700; margin-bottom: 14px; }
 
 .import-drop {

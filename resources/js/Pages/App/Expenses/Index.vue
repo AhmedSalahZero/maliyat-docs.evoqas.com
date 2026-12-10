@@ -146,6 +146,20 @@ const defaultFormState = () => ({
 
 const form = useForm(defaultFormState());
 
+// What ticking "This is Production Labor" will do with this amount. The
+// server applies the same rule: settle up to the payroll's own amount,
+// add any excess to the cost of goods, leave the rest of the estimate
+// waiting. Shown for NEW payrolls only: when editing a ticked payroll
+// the figure waiting already excludes what it cleared, so the sum
+// would understate it.
+const laborPreview = computed(() => {
+    const amount = Math.max(0, Number(form.amount) || 0);
+    const waiting = Math.max(0, Number(props.laborAccruedOutstanding) || 0);
+    const clears = Math.min(amount, waiting);
+
+    return { clears, extra: amount - clears, left: waiting - clears };
+});
+
 // Fields that have their own message under them. Any OTHER problem
 // the server reports is still shown above the Save button, so a
 // refused save is never silent.
@@ -396,6 +410,17 @@ function freqLabel(freq) {
                 <span>{{ t('isProductionLaborLbl') }}</span>
             </label>
             <p v-if="isProduction && form.is_production_labor" class="form-hint">{{ t('isProductionLaborHint') }}</p>
+            <!-- Live preview of what ticking the box will do. A payroll
+                 settles at most its own amount; the rest of the estimate
+                 keeps waiting, and anything paid above the estimate is
+                 added to the cost of the goods. -->
+            <p v-if="isProduction && form.is_production_labor && !editingExpense && Number(form.amount) > 0" class="form-hint" data-test="labor-preview">
+                {{ t('laborTickPreview')
+                    .replace(':clears', `${currency} ${money(laborPreview.clears)}`)
+                    .replace(':waiting', `${currency} ${money(laborAccruedOutstanding)}`)
+                    .replace(':extra', `${currency} ${money(laborPreview.extra)}`)
+                    .replace(':left', `${currency} ${money(laborPreview.left)}`) }}
+            </p>
             <!-- Labour estimated on production runs and still waiting
                  for a payroll entry to clear it (account 2200). -->
             <p v-if="isProduction && laborAccruedOutstanding > 0" class="form-hint">

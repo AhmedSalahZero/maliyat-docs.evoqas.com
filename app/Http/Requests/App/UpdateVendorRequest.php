@@ -4,6 +4,7 @@ namespace App\Http\Requests\App;
 
 use App\Http\Requests\Concerns\NormalizesName;
 use App\Models\Vendor;
+use App\Rules\NotReservedName;
 use App\Rules\UniqueNameInCompany;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -22,6 +23,7 @@ class UpdateVendorRequest extends FormRequest
             'name' => [
                 'required', 'string', 'max:150',
                 new UniqueNameInCompany(Vendor::class, $this->user()?->company_id, 'errors.duplicate_vendor', $this->route('vendor')?->id),
+                new NotReservedName(Vendor::SYSTEM_OPENING_NAME),
             ],
         ];
     }

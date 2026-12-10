@@ -98,7 +98,14 @@ class ConcurrentRequestsTest extends TestCase
             $process->wait();
             $this->assertTrue($process->isSuccessful(), $process->getErrorOutput().$process->getOutput());
 
-            $result = json_decode($process->getOutput(), true);
+            // PHP can print harmless warnings (for example an Imagick version
+            // notice) before the answer. Read only the JSON part.
+            $output = $process->getOutput();
+            $start  = strpos($output, '{"status"');
+            $end    = strrpos($output, '}');
+            $result = ($start !== false && $end !== false && $end > $start)
+                ? json_decode(substr($output, $start, $end - $start + 1), true)
+                : null;
             $this->assertIsArray($result, 'request process output: '.$process->getOutput().$process->getErrorOutput());
 
             return $result;

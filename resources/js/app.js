@@ -13,6 +13,7 @@ import { initPwaInstallListener, registerServiceWorker, setPwaLoginContext } fro
 import { markPwaColdStart, routePwaEntry } from '@/composables/usePwaEntry';
 import { forceScrollToTop, shouldResetScroll } from '@/composables/useScrollToTop';
 import { syncCsrfMetaFromPage } from '@/Utils/csrf';
+import { handleInvalid } from '@/Utils/staleDelete';
 
 // ══════════════════════════════════════════════════════════════════
 //  Maliyat Docs — Main JS Entry Point
@@ -47,6 +48,16 @@ router.on('before', (event) => {
     if (!lastVisitPreserveScroll) {
         visit.preserveScroll = false;
     }
+});
+
+// A delete of something already deleted answers 404; show a friendly
+// line instead of Inertia's raw error popup (see Utils/staleDelete.js).
+router.on('invalid', (event) => {
+    handleInvalid(event, {
+        locale: localStorage.getItem('ip_locale') ?? 'en',
+        notify: (message, type) => window.dispatchEvent(new CustomEvent('maliyat:toast', { detail: { message, type } })),
+        refresh: () => router.reload({ preserveScroll: true }),
+    });
 });
 
 // ── Apply theme and locale before Vue boots ────────────────────

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\ActivityController as AdminActivityController;
+use App\Http\Controllers\Admin\FeedbackController as AdminFeedbackController;
 use App\Http\Controllers\Admin\CompanyController as AdminCompanyController;
 use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\App\ImportController;
@@ -17,8 +18,11 @@ use App\Http\Controllers\App\PurchaseReturnController;
 use App\Http\Controllers\App\ItemController;
 use App\Http\Controllers\App\OpeningBalanceController;
 use App\Http\Controllers\App\OwnerController;
+use App\Http\Controllers\App\FeedbackController;
+use App\Http\Controllers\App\InternalTransferController;
 use App\Http\Controllers\App\OwnerTransactionController;
 use App\Http\Controllers\App\PaymentController;
+use App\Http\Controllers\App\ProductionLaborCloseoutController;
 use App\Http\Controllers\App\ProductionOrderController;
 use App\Http\Controllers\App\ProfileController;
 use App\Http\Controllers\App\ReportController;
@@ -94,6 +98,10 @@ Route::middleware(['auth', 'auth.session', 'verified', 'admin', 'no-duplicate'])
         // Who is using the app, one row per person per day — see
         // ActivityController for why it is deduped that way.
         Route::get('/activity', [AdminActivityController::class, 'index'])->name('activity.index');
+
+        // Questions & Recommendations sent by company users.
+        Route::get('/feedback', [AdminFeedbackController::class, 'index'])->name('feedback.index');
+        Route::patch('/feedback/{feedbackMessage}', [AdminFeedbackController::class, 'update'])->name('feedback.update');
     });
 
 // ══════════════════════════════════════════════════════════════════
@@ -115,6 +123,7 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
         Route::get('/imports/{entity}/template', [ImportController::class, 'template'])->name('imports.template');
         Route::get('/imports/{entity}/latest', [ImportController::class, 'latest'])->name('imports.latest');
         Route::post('/imports/{entity}', [ImportController::class, 'store'])
+            ->middleware('throttle:imports')
             ->withoutMiddleware('no-duplicate')
             ->name('imports.store');
 
@@ -195,6 +204,10 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
             Route::post('/production-orders', [ProductionOrderController::class, 'store'])->name('production-orders.store');
             Route::put('/production-orders/{productionOrder}', [ProductionOrderController::class, 'update'])->name('production-orders.update');
             Route::delete('/production-orders/{productionOrder}', [ProductionOrderController::class, 'destroy'])->name('production-orders.destroy');
+
+            // Release labor estimate that will never be paid out through payroll.
+            Route::post('/production-labor-closeouts', [ProductionLaborCloseoutController::class, 'store'])->name('production-labor-closeouts.store');
+            Route::delete('/production-labor-closeouts/{productionLaborCloseout}', [ProductionLaborCloseoutController::class, 'destroy'])->name('production-labor-closeouts.destroy');
         });
 
         // ── Equipment & Vehicles ─────────────────────────────────────
@@ -232,6 +245,16 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
         Route::put('/owner-transactions/{ownerTransaction}', [OwnerTransactionController::class, 'update'])->name('owner-transactions.update');
         Route::delete('/owner-transactions/{ownerTransaction}', [OwnerTransactionController::class, 'destroy'])->name('owner-transactions.destroy');
 
+        // ── Questions & Recommendations (top-bar pop-up, JSON) ───────
+        Route::get('/feedback', [FeedbackController::class, 'index'])->name('feedback.index');
+        Route::post('/feedback', [FeedbackController::class, 'store'])->name('feedback.store')->middleware('throttle:20,1');
+        Route::post('/feedback/seen', [FeedbackController::class, 'markSeen'])->name('feedback.seen')->withoutMiddleware('no-duplicate');
+
+        // ── Internal Money Transfer (cash box / bank / wallet) ───────
+        Route::get('/internal-transfers', [InternalTransferController::class, 'index'])->name('internal-transfers.index');
+        Route::post('/internal-transfers', [InternalTransferController::class, 'store'])->name('internal-transfers.store');
+        Route::delete('/internal-transfers/{internalTransfer}', [InternalTransferController::class, 'destroy'])->name('internal-transfers.destroy');
+
         // ── Reports ───────────────────────────────────────────────────
         Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
         Route::get('/reports/ledger', [ReportController::class, 'ledger'])->name('reports.ledger');
@@ -248,19 +271,26 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
 
         // ── Report exports (Excel / PDF, {format} is "excel" or "pdf") ──
         Route::get('/reports/ledger/export/{format}', [ReportExportController::class, 'ledger'])
+            ->middleware('throttle:exports')
             ->name('reports.ledger.export');
         Route::get('/reports/profit-loss/export/{format}', [ReportExportController::class, 'profitAndLoss'])
+            ->middleware('throttle:exports')
             ->name('reports.profit-loss.export');
         Route::get('/reports/customer-statement/{customer}/export/{format}', [ReportExportController::class, 'customerStatement'])
+            ->middleware('throttle:exports')
             ->name('reports.customer-statement.export');
         Route::get('/reports/supplier-statement/{vendor}/export/{format}', [ReportExportController::class, 'supplierStatement'])
+            ->middleware('throttle:exports')
             ->name('reports.supplier-statement.export');
         Route::get('/reports/inventory-statement/export/{format}', [ReportExportController::class, 'inventoryStatement'])
+            ->middleware('throttle:exports')
             ->name('reports.inventory-statement.export');
         Route::get('/reports/cash-flow/export/{format}', [ReportExportController::class, 'cashFlow'])
+            ->middleware('throttle:exports')
             ->name('reports.cash-flow.export');
         // ?owner= (optional — all owners when absent), ?type=, ?from=, ?to=
         Route::get('/reports/owner-statement-export/{format}', [ReportExportController::class, 'ownerStatement'])
+            ->middleware('throttle:exports')
             ->name('reports.owner-statement.export');
 
         // ── External Audit (for the company's auditor) ──────────────
@@ -279,12 +309,16 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
         Route::get('/reports/journal', fn () => redirect()->route('app.reports.external-audit', ['view' => 'journal'] + request()->query()))
             ->name('reports.journal');
         Route::get('/reports/trial-balance/export/{format}', [ReportExportController::class, 'trialBalance'])
+            ->middleware('throttle:exports')
             ->name('reports.trial-balance.export');
         Route::get('/reports/balance-sheet/export/{format}', [ReportExportController::class, 'balanceSheet'])
+            ->middleware('throttle:exports')
             ->name('reports.balance-sheet.export');
         Route::get('/reports/journal/export/{format}', [ReportExportController::class, 'journal'])
+            ->middleware('throttle:exports')
             ->name('reports.journal.export');
         Route::get('/reports/account-statement/export/{format}', [ReportExportController::class, 'accountStatement'])
+            ->middleware('throttle:exports')
             ->name('reports.account-statement.export');
 
         // ── Opening Balances (one-time setup, company_admin) ────────
@@ -325,6 +359,18 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
             return back();
         })->name('preferences.locale')->withoutMiddleware('no-duplicate');
     });
+
+// ── Unknown addresses ──────────────────────────────────────────
+// An address that matches no route used to be answered before the
+// session and language were set up, so an Arabic user saw the
+// English 404 page. A fallback route runs inside the web group, so
+// the page is shown in the person's own language. It only ever
+// answers 404 and reads nothing.
+// It answers every method, so a wrong address is a 404 for a POST or
+// DELETE too, never a confusing "405 method not allowed".
+Route::any('{fallbackPlaceholder}', fn () => abort(404))
+    ->where('fallbackPlaceholder', '.*')
+    ->fallback();
 
 // ── Auth Routes (Breeze) ───────────────────────────────────────
 require __DIR__.'/auth.php';

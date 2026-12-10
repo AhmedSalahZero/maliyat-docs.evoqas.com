@@ -11,8 +11,9 @@ use Tests\TestCase;
 /**
  * The bank (1010) can never go below zero, the same as the cash box
  * (decision 2026-12-08, replaces the overdraft allowed on 2026-12-07).
- * Bank transfer, InstaPay, wallet and Visa all post to 1010, so the
- * check is on their total.
+ * Bank transfer, InstaPay and Visa all post to 1010, so the check is
+ * on their total. The wallet has its own account (1020) since
+ * 2026-12-10 and is checked on its own.
  *
  * Every refusal, for either account, also says how money gets in:
  * a customer collection, money from a partner, or (for a company
@@ -24,13 +25,13 @@ class BankAndCashRefusalTest extends TestCase
     use AccountingScenario;
     use RefreshDatabase;
 
-    private const CASH_WAYS = 'To add money to the cash box, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).';
+    private const CASH_WAYS = 'To add money to the cash box, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.';
 
-    private const CASH_WAYS_OPENING = 'To add money to the cash box, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or enter the opening cash in Settings > Opening Balance.';
+    private const CASH_WAYS_OPENING = 'To add money to the cash box, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter the opening cash in Settings > Opening Balance.';
 
-    private const BANK_WAYS = 'To add money to the bank, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay, Electronic Wallet or Visa.';
+    private const BANK_WAYS = 'To add money to the bank, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay or Visa. Or move money in from the cash box or the wallet in Internal money transfer.';
 
-    private const BANK_WAYS_OPENING = 'To add money to the bank, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay, Electronic Wallet or Visa. Or enter the opening bank balance in Settings > Opening Balance.';
+    private const BANK_WAYS_OPENING = 'To add money to the bank, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay or Visa. Or move money in from the cash box or the wallet in Internal money transfer, or enter the opening bank balance in Settings > Opening Balance.';
 
     protected function setUp(): void
     {
@@ -77,12 +78,13 @@ class BankAndCashRefusalTest extends TestCase
     {
         $this->openWith(50000, 3000);
 
-        foreach (['instapay', 'wallet', 'visa'] as $method) {
+        // The wallet has its own account since 2026-12-10 (see ReviewFixesDecemberTenTest).
+        foreach (['instapay', 'visa'] as $method) {
             $this->assertTrue($this->wasRefused('POST', '/app/expenses', $this->rent(3001, '2026-11-15', $method)), $method);
         }
 
         $this->ok('POST', '/app/expenses', $this->rent(1000, '2026-11-15', 'instapay'));
-        $this->ok('POST', '/app/expenses', $this->rent(1000, '2026-11-16', 'wallet'));
+        $this->ok('POST', '/app/expenses', $this->rent(1000, '2026-11-16', 'bank'));
         $this->ok('POST', '/app/expenses', $this->rent(1000, '2026-11-17', 'visa'));
         $this->assertMoney(0.00, $this->gl('1010'));
         $this->assertTrue($this->wasRefused('POST', '/app/expenses', $this->rent(1, '2026-11-18', 'bank')));
@@ -231,7 +233,7 @@ class BankAndCashRefusalTest extends TestCase
     public function test_deleting_a_spent_bank_receipt_names_the_bank(): void
     {
         $sale = $this->consultingSale(3000);
-        $this->ok('POST', '/app/payments/receive', ['sale_id' => $sale->id, 'date' => '2026-11-05', 'amount' => 3000, 'method' => 'wallet']);
+        $this->ok('POST', '/app/payments/receive', ['sale_id' => $sale->id, 'date' => '2026-11-05', 'amount' => 3000, 'method' => 'instapay']);
         $this->ok('POST', '/app/expenses', $this->rent(3000, '2026-11-06', 'bank'));
         $receipt = Payment::where('direction', 'in')->firstOrFail();
 
@@ -282,7 +284,7 @@ class BankAndCashRefusalTest extends TestCase
 
         $this->assertSame(
             'لا يمكن الصرف من البنك بتاريخ 2026-12-01 لأن رصيده صفر أو بالسالب في هذا اليوم أو بعده. '
-            .'لإضافة رصيد للبنك بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، واختر تحويل بنكي أو إنستاباي أو محفظة إلكترونية أو فيزا. أو أدخل رصيد البنك في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
+            .'لإضافة رصيد للبنك بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، واختر تحويل بنكي أو إنستاباي أو فيزا. أو حول إليه من الخزينة أو المحفظة في «تحويل داخلي للنقدية»، أو أدخل رصيد البنك في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
             session('error'),
         );
     }
@@ -295,7 +297,7 @@ class BankAndCashRefusalTest extends TestCase
 
         $this->assertSame(
             'لا يمكن الصرف من الخزينة بتاريخ 2026-12-01 لأن رصيدها صفر أو بالسالب في هذا اليوم أو بعده. '
-            .'لإضافة رصيد للخزينة بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، أو أدخل رصيد الخزينة في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
+            .'لإضافة رصيد للخزينة بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، أو حول إليها من البنك أو المحفظة في «تحويل داخلي للنقدية»، أو أدخل رصيد الخزينة في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
             session('error'),
         );
     }

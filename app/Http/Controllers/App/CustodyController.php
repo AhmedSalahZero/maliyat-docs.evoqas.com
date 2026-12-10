@@ -70,8 +70,8 @@ class CustodyController extends Controller
             ]);
 
         return Inertia::render('App/Custodies/Index', [
-            'vendors'         => Vendor::query()->orderBy('name')->get(['id', 'name']),
-            'categories'      => Category::query()->expenseKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
+            'vendors'         => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
+            'categories'      => Category::query()->selectable()->expenseKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
             'paymentChannels' => PaymentChannel::query()->orderBy('name')->get(['id', 'name']),
             'custodies'       => $custodies,
         ]);

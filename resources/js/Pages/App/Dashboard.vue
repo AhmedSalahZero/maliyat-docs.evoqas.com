@@ -398,6 +398,13 @@ const panels = computed(() => [
 .home-stat--in  .home-stat__value { color: var(--color-success-dark); }
 .home-stat--out .home-stat__value { color: var(--color-danger-dark); }
 
+/* The Cost of goods sold card sits on a pale blue in the light theme,
+   where the normal dark text is already readable. In dark mode its
+   background is a deep blue-teal, so the text is lifted to the light
+   cyan used for "info" text everywhere else. */
+[data-theme="dark"] .home-stat--cogs .home-stat__label,
+[data-theme="dark"] .home-stat--cogs .home-stat__value { color: var(--color-info-dark); }
+
 .stat-box--link { text-decoration: none; cursor: pointer; }
 .stat-box--link:hover { border-color: var(--color-primary); }
 

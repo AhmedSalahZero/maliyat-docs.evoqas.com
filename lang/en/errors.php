@@ -41,7 +41,7 @@ return [
 
     // Shown when the same form is submitted twice in quick
     // succession — see App\Http\Middleware\PreventDuplicateSubmission.
-    'duplicate_submission' => 'That looks like the same entry you just saved, so it was not recorded again. Check the list below — if you really meant to enter it twice, try again in a moment.',
+    'duplicate_submission' => 'That looks like the same entry you just saved, so it was not recorded again. Check the list below. If you really meant to enter it twice, try again in a moment.',
 
     // Stock can never end a day below zero — see
     // App\Services\StockTimeline and the GuardsStockLevels /
@@ -120,9 +120,41 @@ return [
     'bank_not_enough_edit'      => 'This cannot be saved because the bank would be below zero on :date.',
     'bank_not_enough_sale_edit' => 'This cannot be saved because the bank would be below zero on :date. If the money was handed back to the customer today, record it with "Apply quantity return" instead of editing the sale.',
     'bank_not_enough_delete'    => 'This cannot be deleted because the bank would be below zero on :date.',
-    'cash_ways'                 => 'To add money to the cash box, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal).',
-    'cash_ways_opening'         => 'To add money to the cash box, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or enter the opening cash in Settings > Opening Balance.',
-    'bank_ways'                 => 'To add money to the bank, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay, Electronic Wallet or Visa.',
-    'bank_ways_opening'         => 'To add money to the bank, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay, Electronic Wallet or Visa. Or enter the opening bank balance in Settings > Opening Balance.',
+    'cash_ways'                 => 'To add money to the cash box, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.',
+    'cash_ways_opening'         => 'To add money to the cash box, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter the opening cash in Settings > Opening Balance.',
+    'bank_ways'                 => 'To add money to the bank, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay or Visa. Or move money in from the cash box or the wallet in Internal money transfer.',
+    'bank_ways_opening'         => 'To add money to the bank, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay or Visa. Or move money in from the cash box or the wallet in Internal money transfer, or enter the opening bank balance in Settings > Opening Balance.',
+    'wallet_not_enough'           => 'There is not enough money in the electronic wallet: it would be below zero on :date. The most you can pay from the wallet on that date is :available.',
+    'wallet_not_enough_empty'     => 'Nothing can be paid from the electronic wallet on :date, because its balance is zero or below on that day or later.',
+    'wallet_not_enough_edit'      => 'This cannot be saved because the electronic wallet would be below zero on :date.',
+    'wallet_not_enough_sale_edit' => 'This cannot be saved because the electronic wallet would be below zero on :date. If the money was handed back to the customer today, record it with "Apply quantity return" instead of editing the sale.',
+    'wallet_not_enough_delete'    => 'This cannot be deleted because the electronic wallet would be below zero on :date.',
+    'wallet_ways'                 => 'To add money to the wallet, dated :date or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Electronic Wallet. Or move money in from the cash box or the bank in Internal money transfer.',
+
+    'transfer_place_cash'       => 'cash box (safe)',
+    'transfer_place_bank'       => 'bank',
+    'transfer_place_wallet'     => 'electronic wallet',
+    'transfer_not_enough'       => 'There is not enough money in the :source for this transfer. The most you can transfer from it on :date is :available.',
+    'transfer_delete_blocked'   => 'This transfer cannot be deleted because the :place would go below zero on :date or on a later day.',
+
+    // ── Friendly error pages (resources/views/errors) ───────────────
+    'back_home' => 'Back to Home',
+    'page_403_title' => 'You do not have access to this page',
+    'page_403_message' => 'Your role does not allow this. If you think it should, ask your company administrator.',
+    'page_404_title' => 'This page does not exist',
+    'page_404_message' => 'The address may be mistyped, or the page was moved or deleted. Nothing was changed.',
+    'page_419_title' => 'This page has expired',
+    'page_419_message' => 'You were away for a while. Open the home page and try again.',
+    'page_429_title' => 'Too many attempts',
+    'page_429_message' => 'Please wait a minute and try again.',
+    'page_500_title' => 'Something went wrong on our side',
+    'page_500_message' => 'It is not your fault. Please try again in a moment.',
+
+    'already_deleted' => 'This item was already deleted, so there is nothing more to do. The page has been refreshed.',
+
+    'labor_closeout_too_high' => 'You can close out at most :waiting, which is the labor estimate still waiting on that date.',
+    'transfer_type_invalid'   => 'The selected transfer type is invalid.',
+    'labor_settled_edit'      => 'This change cannot be saved. On :date, the labor paid in payroll or closed out would be :amount more than the estimate of the production runs. Keep the run\'s date and labor as they were, lower the production labor payroll, or ask a company admin to delete the close-out.',
+    'labor_settled_delete'    => 'This production run cannot be deleted. On :date, the labor paid in payroll or closed out would be :amount more than the estimate of the production runs. Lower the production labor payroll, or ask a company admin to delete the close-out.',
 
 ];

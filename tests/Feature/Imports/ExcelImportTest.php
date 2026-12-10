@@ -553,6 +553,28 @@ class ExcelImportTest extends TestCase
         $this->assertStringContainsString('موظف', $validation->getFormula1());
     }
 
+    public function test_the_template_follows_the_language_on_screen_not_the_saved_one(): void
+    {
+        // Saved on the server as Arabic, but the screen (and the download
+        // link) is in English.
+        $this->user->update(['language' => 'ar']);
+
+        $headers = function (string $query) {
+            $response = $this->actingAs($this->user)->get(route('app.imports.template', 'customers').$query)->assertOk();
+            $path = tempnam(sys_get_temp_dir(), 'tpl').'.xlsx';
+            file_put_contents($path, $response->streamedContent());
+            $sheet = IOFactory::load($path)->getSheet(0);
+
+            return [$sheet->getCell('A1')->getValue(), $sheet->getRightToLeft()];
+        };
+
+        $this->assertSame(['Name', false], $headers('?lang=en'));
+        $this->assertSame(['الاسم', true], $headers('?lang=ar'));
+        // No language sent, or nonsense: the saved language is used.
+        $this->assertSame(['الاسم', true], $headers(''));
+        $this->assertSame(['الاسم', true], $headers('?lang=fr'));
+    }
+
     public function test_the_customer_template_keeps_phone_numbers_as_text(): void
     {
         $response = $this->actingAs($this->user)->get(route('app.imports.template', 'customers'))->assertOk();

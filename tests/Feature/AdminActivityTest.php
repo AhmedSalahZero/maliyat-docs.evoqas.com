@@ -307,6 +307,12 @@ class AdminActivityTest extends TestCase
         $this->post('/login', ['email' => $user->email, 'password' => 'Password123!'])
             ->assertSessionHasNoErrors();
 
+        // The visitor's own signed-in session must not leak into the
+        // platform owner's request: a newer framework checks the session's
+        // stored password stamp against the user, so two people sharing
+        // one session is refused. Start the owner's request clean.
+        $this->flushSession();
+
         $rows = $this->rows();
 
         $this->assertCount(1, $rows);

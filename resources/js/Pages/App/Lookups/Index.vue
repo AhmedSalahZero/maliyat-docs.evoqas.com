@@ -35,7 +35,7 @@ const props = defineProps({
     categories: { type: Object, default: () => ({ data: [], links: [] }) },
 });
 
-const { t } = useAppTranslations();
+const { t, locale } = useAppTranslations();
 const { isProduction } = useBusinessType();
 
 const TABS = [
@@ -327,7 +327,7 @@ function paginationLabel(label) {
             <button type="button" class="btn btn-ghost btn-sm" @click="importOpen = true">
                 {{ t('import_btn') }}
             </button>
-            <a :href="route('app.imports.template', props.tab)" class="btn btn-ghost btn-sm" download>
+            <a :href="route('app.imports.template', { entity: props.tab, lang: locale })" class="btn btn-ghost btn-sm" download>
                 {{ t('import_download_template') }}
             </a>
         </div>
@@ -521,7 +521,7 @@ function paginationLabel(label) {
                 <button type="button" class="btn btn-ghost btn-sm" @click="categoriesImportOpen = true">
                     {{ t('import_btn') }}
                 </button>
-                <a :href="route('app.imports.template', 'categories')" class="btn btn-ghost btn-sm" download>
+                <a :href="route('app.imports.template', { entity: 'categories', lang: locale })" class="btn btn-ghost btn-sm" download>
                     {{ t('import_download_template') }}
                 </a>
             </div>

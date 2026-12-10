@@ -49,6 +49,7 @@ const navItems = [
     { label: 'Dashboard', route: 'admin.dashboard',        icon: 'grid' },
     { label: 'Companies', route: 'admin.companies.index',  icon: 'building' },
     { label: 'Activity',  route: 'admin.activity.index',   icon: 'pulse' },
+    { label: 'Questions & Recommendations', route: 'admin.feedback.index', icon: 'mail' },
 ];
 
 // 6. Methods
@@ -152,6 +153,10 @@ watch(
                         <!-- Pulse icon (Activity) -->
                         <svg v-if="item.icon === 'pulse'" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                        </svg>
+                        <!-- Message icon (Questions & Recommendations) -->
+                        <svg v-if="item.icon === 'mail'" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
                         </svg>
                         <!-- Building icon (Companies) -->
                         <svg v-if="item.icon === 'building'" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

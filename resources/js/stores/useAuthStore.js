@@ -59,6 +59,35 @@ export const useAuthStore = defineStore('auth', () => {
 
         applyTheme(savedTheme);
         applyLocale(savedLocale);
+
+        syncServerLanguage(authUser, savedLocale);
+    }
+
+    /**
+     * The screen follows the browser's saved language, but the SERVER
+     * words its own messages (validation errors, flash messages, error
+     * pages) in the language saved on the account. When the two differ,
+     * say an English screen on an account saved as Arabic, errors came
+     * back in Arabic on an English page. Tell the server which language
+     * the screen is actually in. Once, and only for a real user.
+     */
+    let syncingLanguage = false;
+
+    function syncServerLanguage(authUser, screenLocale) {
+        const saved = authUser.language ?? authUser.locale;
+
+        if (syncingLanguage || !authUser.id || !['en', 'ar'].includes(saved) || saved === screenLocale) return;
+
+        syncingLanguage = true;
+        router.patch(
+            route('app.preferences.locale'),
+            { locale: screenLocale },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                onFinish: () => { syncingLanguage = false; },
+            }
+        );
     }
 
     /**

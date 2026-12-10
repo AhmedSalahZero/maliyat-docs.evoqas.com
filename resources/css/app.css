@@ -176,6 +176,13 @@
     --color-info-dark:     #8FE8F8;
     --color-info-soft:     #10333F;
 
+    /* Home's "Cost of goods sold" card. It only had a light-theme
+       value, so in dark mode it stayed pale blue behind white text
+       and the figure could not be read. The dark value is a deep
+       blue-teal; the card's text is lifted to --color-info-dark in
+       Dashboard.vue so it clears AA contrast on it. */
+    --color-success-cogs:  #12384A;
+
     /* Plain white for body copy — #F2F5FB was a grey that read as
        slightly dirty against the lifted navy. */
     --color-text-primary:    #FFFFFF;
@@ -876,7 +883,7 @@ table.lines input, table.lines select,
 
 .stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 16px; }
 .stat-box { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 16px 18px; }
-.stat-box__label { font-size: 11.5px; color: var(--color-text-muted); font-weight: 500; margin-bottom: 6px; }
+.stat-box__label { font-size: 11.5px; line-height: 1.3; color: var(--color-text-muted); font-weight: 500; margin-bottom: 6px; }
 .stat-box__value { font-family: var(--font-mono); font-size: 21px; font-weight: 600; color: var(--color-text-primary); }
 
 /* ============================================================
@@ -985,6 +992,18 @@ body.lang-ar .blank-select, body.lang-ar .blank-input { font-family: 'Cairo', sa
         width: 100%;
     }
     .sentence .inline-icon-btn { margin-top: -2px; }
+
+    /* The sentence-style blanks are underlined text, 25px tall, which is
+       too small to hit with a thumb (the other fields are 44px). Taller,
+       same look. */
+    .sentence select.blank-select,
+    .sentence .combo-select-wrap select,
+    .sentence input.blank-input,
+    .sentence .combo-select-new input.blank-input {
+        min-height: 44px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+    }
 }
 
 .field-row { display: flex; gap: 24px; margin-top: 14px; flex-wrap: wrap; }
@@ -1293,6 +1312,13 @@ table.lines.lines--purchase col.col-equals { width: 214px; }
     .line-tax__field { flex: 1 1 140px; justify-content: space-between; }
     table.lines .line-tax__field input { width: 96px; }
     .price-cell__unit { max-width: none; }
+    /* Every box and dropdown inside a line (quantity, price, VAT %,
+       withholding %, unit, item …) measured 33-34px: easy to miss
+       with a thumb. Same 44px as the other fields. */
+    table.lines input,
+    table.lines select {
+        min-height: 44px;
+    }
 }
 .addline-btn {
     margin-top: 10px;
@@ -1497,6 +1523,20 @@ html[dir="rtl"] .btn, body.lang-ar .btn { font-family: 'Cairo', sans-serif; }
     box-shadow: var(--shadow-button);
 }
 .submit-row button:hover, .submit-row .btn:hover { background: var(--color-primary-dark); }
+
+/* A secondary button in the same row ("Save as draft", "Cancel edit")
+   must LOOK secondary. The rule above is more specific than .btn-ghost,
+   so without this every ghost button in a submit row was drawn as a
+   second solid blue button, as important as the one that saves. */
+.submit-row button.btn-ghost, .submit-row .btn.btn-ghost {
+    background: transparent;
+    color: var(--color-primary-dark);
+    border: 1.5px solid var(--color-primary);
+    box-shadow: none;
+}
+.submit-row button.btn-ghost:hover:not(:disabled), .submit-row .btn.btn-ghost:hover:not(:disabled) {
+    background: var(--color-primary-soft);
+}
 
 /* ============================================================
    18. FORM ELEMENTS (generic — outside the sentence form)

@@ -144,8 +144,10 @@ class ProductionCycleTest extends TestCase
         ]);
 
         $pl = $this->reports()->profitAndLoss('2026-11-01', '2026-11-30');
-        // Chairs cost (1,700 + 1,500) / 10 = 320; 4 sold = 1,280. Labour paid 300 less than estimated.
-        $this->assertMoney(980.00, $pl['cost_of_goods_sold'], 'COGS headline');
+        // Chairs cost (1,700 + 1,500) / 10 = 320; 4 sold = 1,280. Labour paid 300 less than
+        // estimated: a payroll never credits COGS, so the 300 simply keeps waiting.
+        $this->assertMoney(1280.00, $pl['cost_of_goods_sold'], 'COGS headline');
+        $this->assertMoney(-300.00, $this->gl('2200'), 'the unpaid 300 of estimate is still owed');
         $byItem = round(collect($pl['cost_of_goods_sold_by_item'])->sum(fn ($r) => (float) ((array) $r)['total']), 2);
         $this->assertMoney($pl['cost_of_goods_sold'], $byItem, 'COGS by item must add up to the headline');
     }
@@ -201,5 +203,131 @@ class ProductionCycleTest extends TestCase
         $row = collect($rows)->first(fn ($r) => in_array('Production labor: paid vs estimated', $r, true));
         $this->assertNotNull($row, 'the labour difference has its own labelled line');
         $this->assertSame('EGP 300.00', $row[1]);
+    }
+
+    // ══ Labour estimate and payroll: a payroll settles at most its own amount ══
+
+    private function payroll(float $amount, string $date, string $mode = 'later'): void
+    {
+        $this->ok('POST', '/app/expenses', [
+            'vendor_id' => $this->vendor('Workers')->id, 'category_id' => $this->expenseCategory('Salaries')->id,
+            'date' => $date, 'amount' => $amount, 'is_production_labor' => true, 'mode' => $mode,
+        ]);
+    }
+
+    private function estimate(float $labor): void
+    {
+        $this->buy($this->vendor('El Sallab Timber'), [['item_id' => $this->wood->id, 'qty' => 100, 'qty_per_uom' => 1, 'unit_price' => 85]], '2026-11-01', ['vat_rate' => 0]);
+        $this->produce(10, [['item_id' => $this->wood->id, 'qty' => 20]], $labor, '2026-11-03');
+    }
+
+    /** Weekly payrolls add up to the estimate: each clears its own share, COGS never moves. */
+    public function test_weekly_payrolls_settle_the_estimate_one_share_at_a_time(): void
+    {
+        $this->estimate(2800);
+
+        foreach ([1 => '2026-11-08', 2 => '2026-11-15', 3 => '2026-11-22', 4 => '2026-11-29'] as $week => $date) {
+            $this->payroll(700, $date);
+            $this->assertMoney(-(2800 - 700 * $week), $this->gl('2200'), "week $week: what is still owed");
+            $this->assertMoney(0.00, $this->gl('5000'), "week $week: COGS is untouched");
+        }
+        $this->assertBooksAgree();
+    }
+
+    /** The case that used to break COGS: one small ticked payroll against a big estimate. */
+    public function test_a_small_payroll_never_wipes_the_estimate_or_pushes_cogs_below_zero(): void
+    {
+        $this->estimate(2000);
+
+        $this->payroll(300, '2026-11-10');
+
+        $this->assertMoney(-1700.00, $this->gl('2200'), 'the other 1,700 is still owed');
+        $this->assertGreaterThanOrEqual(0.0, $this->gl('5000'), 'COGS can not go below zero because of a payroll');
+        $this->assertMoney(0.00, $this->gl('5000'));
+        $this->assertBooksAgree();
+    }
+
+    /** Payrolls above the estimate: the extra is real added cost, once. */
+    public function test_payrolls_above_the_estimate_add_only_the_extra_to_cogs(): void
+    {
+        $this->estimate(1500);
+
+        $this->payroll(1000, '2026-11-10');
+        $this->assertMoney(-500.00, $this->gl('2200'));
+        $this->assertMoney(0.00, $this->gl('5000'));
+
+        $this->payroll(900, '2026-11-20');   // clears the last 500, 400 is extra
+        $this->assertMoney(0.00, $this->gl('2200'));
+        $this->assertMoney(400.00, $this->gl('5000'), 'only the 400 above the estimate');
+
+        $this->payroll(250, '2026-11-25');   // nothing left to clear: all of it is extra
+        $this->assertMoney(650.00, $this->gl('5000'));
+        $this->assertBooksAgree();
+    }
+
+    /** Editing and deleting a ticked payroll puts the estimate back exactly. */
+    public function test_editing_and_deleting_a_ticked_payroll_restores_the_estimate(): void
+    {
+        $this->estimate(2000);
+        $this->payroll(1500, '2026-11-10');
+        $id = $this->lastId('expenses');
+        $this->assertMoney(-500.00, $this->gl('2200'));
+
+        $put = fn (float $amount) => $this->ok('PUT', "/app/expenses/$id", [
+            'vendor_id' => $this->vendor('Workers')->id, 'category_id' => $this->expenseCategory('Salaries')->id,
+            'date' => '2026-11-10', 'amount' => $amount, 'is_production_labor' => true, 'mode' => 'later',
+        ]);
+
+        $put(700);
+        $this->assertMoney(-1300.00, $this->gl('2200'), 'smaller payroll: more is waiting');
+        $this->assertMoney(0.00, $this->gl('5000'));
+
+        $put(2500);
+        $this->assertMoney(0.00, $this->gl('2200'));
+        $this->assertMoney(500.00, $this->gl('5000'), 'the 500 above the estimate');
+
+        $this->ok('DELETE', "/app/expenses/$id");
+        $this->assertMoney(-2000.00, $this->gl('2200'), 'deleted: the whole estimate waits again');
+        $this->assertMoney(0.00, $this->gl('5000'));
+        $this->assertBooksAgree();
+    }
+
+    /** The one deliberate way to release an estimate: recorded, limited, reversible. */
+    public function test_closing_out_the_remaining_estimate_is_the_only_way_cogs_is_credited(): void
+    {
+        $this->estimate(2000);
+        $this->payroll(1500, '2026-11-10');
+        $this->assertMoney(-500.00, $this->gl('2200'));
+
+        // More than is waiting is refused.
+        $this->assertTrue($this->wasRefused('POST', '/app/production-labor-closeouts', ['date' => '2026-11-30', 'amount' => 800]), 'closing out more than is waiting');
+        $this->assertMoney(-500.00, $this->gl('2200'));
+
+        $this->ok('POST', '/app/production-labor-closeouts', ['date' => '2026-11-30', 'amount' => 500, 'note' => 'Workers agreed a lower wage']);
+        $closeId = $this->lastId('production_labor_closeouts');
+
+        $this->assertMoney(0.00, $this->gl('2200'), 'nothing waiting any more');
+        $this->assertMoney(-500.00, $this->gl('5000'), 'the cost of the batches is 500 lower');
+
+        $pl = $this->reports()->profitAndLoss('2026-11-01', '2026-11-30');
+        $byItem = round(collect($pl['cost_of_goods_sold_by_item'])->sum(fn ($r) => (float) ((array) $r)['total']), 2);
+        $this->assertMoney($pl['cost_of_goods_sold'], $byItem, 'COGS by item still adds up to the headline');
+
+        $this->ok('DELETE', "/app/production-labor-closeouts/$closeId");
+        $this->assertMoney(-500.00, $this->gl('2200'), 'deleting the close-out puts the estimate back');
+        $this->assertMoney(0.00, $this->gl('5000'));
+        $this->assertBooksAgree();
+    }
+
+    /** A close-out needs a real amount and a real date. */
+    public function test_a_close_out_with_nothing_to_close_or_a_bad_amount_is_refused(): void
+    {
+        $this->assertTrue($this->wasRefused('POST', '/app/production-labor-closeouts', ['date' => '2026-11-30', 'amount' => 100]), 'nothing is waiting');
+
+        $this->estimate(1000);
+        foreach ([0, -5, 'abc', null] as $bad) {
+            $this->assertTrue($this->wasRefused('POST', '/app/production-labor-closeouts', ['date' => '2026-11-30', 'amount' => $bad]), 'amount '.var_export($bad, true));
+        }
+        $this->assertMoney(-1000.00, $this->gl('2200'));
     }
 }

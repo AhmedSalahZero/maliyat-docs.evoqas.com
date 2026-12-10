@@ -43,6 +43,7 @@ class ItemController extends Controller
             // The menu entry is "Items & categories", so the page
             // carries both rather than sending the user hunting.
             'categories' => \App\Models\Category::query()
+                ->selectable()
                 ->orderBy('name')
                 ->paginate(20, ['id', 'name', 'kind'], 'categoryPage'),
         ]);

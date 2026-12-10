@@ -40,6 +40,16 @@ class ImportController extends Controller
     {
         abort_unless($this->registry->has($entity), 404);
 
+        // The language the person SEES on screen. The app remembers it in
+        // the browser, which can differ from the copy saved on the server
+        // (another device, a toggle that never reached the server), so the
+        // download link sends it along. Anything else falls back to the
+        // saved language.
+        $lang = $request->query('lang');
+        if (in_array($lang, ['en', 'ar'], true)) {
+            app()->setLocale($lang);
+        }
+
         $company = Company::query()->findOrFail($request->user()->company_id);
 
         return $builder->download($entity, $this->registry->get($entity), $company);

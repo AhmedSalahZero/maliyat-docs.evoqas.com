@@ -6,6 +6,7 @@ use App\Http\Middleware\EnsureMember;
 use App\Http\Middleware\NoStoreForAuthenticated;
 use App\Http\Middleware\PostDueDepreciation;
 use App\Http\Middleware\PreventDuplicateSubmission;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SetLocale;
 use App\Http\Middleware\TrackDailyUserAccess;
 use Illuminate\Foundation\Application;
@@ -28,6 +29,11 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
         ]);
+
+        // ── SecurityHeaders: browser protections on every response ──
+        // Registered globally (not only in the "web" group) so that error
+        // pages for addresses that match no route carry them too.
+        $middleware->append(SecurityHeaders::class);
 
         // ── SetLocale runs on every web request ────────────────
         // Must be early so all subsequent code uses correct locale
@@ -114,6 +120,32 @@ return Application::configure(basePath: dirname(__DIR__))
 
     })
     ->withExceptions(function (Exceptions $exceptions) {
+
+        // ── Error pages speak the person's language ────────────
+        //
+        // SetLocale runs at the END of the web middleware group, after
+        // route-model binding. When binding fails (an address for a
+        // record that does not exist) the 404 is thrown before the
+        // language has been chosen, so an Arabic user got an English
+        // error page. Choose it here, once, for any error page: the
+        // signed-in person's saved language, else the one picked in
+        // this session, else leave the default. Returns null so the
+        // normal error rendering carries on.
+        $exceptions->render(function (\Throwable $e, Request $request) {
+            try {
+                $locale = auth()->check()
+                    ? auth()->user()->language
+                    : ($request->hasSession() ? $request->session()->get('locale') : null);
+
+                if (in_array($locale, ['en', 'ar'], true)) {
+                    app()->setLocale($locale);
+                }
+            } catch (\Throwable) {
+                // Never let language detection hide the real error page.
+            }
+
+            return null;
+        });
 
         // ── Rate limiting has to be VISIBLE ────────────────────
         //

@@ -43,6 +43,10 @@ const props = defineProps({
     // PARKED with the repeater — the category picker it fed is gone.
     // expenseCategories: { type: Array, required: true }, // {id, name, name_ar}
     orders:           { type: Object, required: true },
+    // Labor estimated on runs that no payroll has settled yet, and the
+    // times some of it was released on purpose (see closeout card).
+    laborWaiting:     { type: Number, default: 0 },
+    laborCloseouts:   { type: Array, default: () => [] },
 });
 
 const page = usePage();
@@ -194,6 +198,43 @@ function confirmDelete(order) {
     };
 }
 
+// ── Close out remaining labor estimate ──────────────────────────
+// A ticked payroll only settles up to its own amount, so an estimate
+// that will never be paid stays waiting. This releases it on purpose.
+const closeoutOpen = ref(false);
+const closeoutForm = useForm({ date: todayIso(), amount: null, note: '' });
+
+function openCloseout() {
+    closeoutForm.reset();
+    closeoutForm.clearErrors();
+    closeoutForm.date = todayIso();
+    closeoutForm.amount = props.laborWaiting;
+    closeoutOpen.value = true;
+}
+
+function askCloseout() {
+    confirmDialog.value = {
+        open: true,
+        title: t('laborCloseoutBtn'),
+        message: t('laborCloseoutConfirm').replace(':amount', `${currency.value} ${money(closeoutForm.amount || 0)}`),
+        danger: false,
+        action: () => closeoutForm.post(route('app.production-labor-closeouts.store'), {
+            preserveScroll: true,
+            onSuccess: () => { closeoutOpen.value = false; },
+        }),
+    };
+}
+
+function deleteCloseout(row) {
+    confirmDialog.value = {
+        open: true,
+        title: t('deleteBtn'),
+        message: t('deleteConfirmSimple'),
+        danger: true,
+        action: () => router.delete(route('app.production-labor-closeouts.destroy', row.id), { preserveScroll: true }),
+    };
+}
+
 function onConfirmDialogConfirm() {
     confirmDialog.value.action?.();
 }
@@ -330,6 +371,36 @@ function onConfirmDialogConfirm() {
                 </button>
             </div>
             <div v-if="form.recentlySuccessful" class="status-line">{{ t('recordedNote') }}</div>
+        </div>
+
+        <!-- Labor estimated on production runs and not yet settled by a payroll. -->
+        <div v-if="laborWaiting > 0 || laborCloseouts.length" class="card" style="margin-bottom: 16px;">
+            <h3 class="sub" style="margin-top: 0;">{{ t('laborWaitingTitle') }}</h3>
+            <p class="form-hint">
+                {{ t('laborWaitingHint').replace(':amount', `${currency} ${money(laborWaiting)}`) }}
+            </p>
+            <button v-if="laborWaiting > 0 && !closeoutOpen" type="button" class="btn btn-ghost btn-sm" @click="openCloseout">{{ t('laborCloseoutBtn') }}</button>
+
+            <div v-if="closeoutOpen" class="field-row" style="margin-top: 10px;">
+                <label for="closeout-date">{{ t('dateLbl') }}</label>
+                <input id="closeout-date" v-model="closeoutForm.date" type="date">
+                <label for="closeout-amount">{{ t('laborCloseoutAmount') }}</label>
+                <input id="closeout-amount" v-model.number="closeoutForm.amount" type="number" step="0.01" min="0.01" :max="laborWaiting">
+                <label for="closeout-note">{{ t('laborCloseoutNote') }}</label>
+                <input id="closeout-note" v-model="closeoutForm.note" type="text" maxlength="255">
+                <div v-for="(msg, key) in closeoutForm.errors" :key="key" class="form-error">{{ msg }}</div>
+                <div style="display: flex; gap: 10px; margin-top: 10px;">
+                    <button type="button" class="btn btn-ghost" @click="closeoutOpen = false">{{ t('cancelEditBtn') }}</button>
+                    <button type="button" :disabled="closeoutForm.processing || !closeoutForm.amount" @click="askCloseout">{{ t('laborCloseoutBtn') }}</button>
+                </div>
+            </div>
+
+            <div v-if="laborCloseouts.length" style="margin-top: 12px;">
+                <div v-for="row in laborCloseouts" :key="row.id" class="settle-top" style="display: flex; justify-content: space-between; gap: 10px;">
+                    <span>{{ row.date }} · {{ currency }} {{ money(row.amount) }}<template v-if="row.note"> · {{ row.note }}</template></span>
+                    <button v-if="canDelete" type="button" class="btn btn-ghost btn-sm" @click="deleteCloseout(row)">{{ t('deleteBtn') }}</button>
+                </div>
+            </div>
         </div>
 
         <h3 class="sub">{{ t('recentProductionTitle') }}</h3>

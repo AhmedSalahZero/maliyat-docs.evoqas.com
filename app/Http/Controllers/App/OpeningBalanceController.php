@@ -43,7 +43,7 @@ class OpeningBalanceController extends Controller
         return Inertia::render('App/Settings/OpeningBalance', [
             ...$this->openingBalances->data($companyId),
             'customers'  => Customer::query()->orderBy('name')->get(['id', 'name']),
-            'vendors'    => Vendor::query()->orderBy('name')->get(['id', 'name']),
+            'vendors'    => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
             'items'      => Item::query()->orderBy('name')->get(['id', 'name', 'uom', 'qty_per_uom', 'base_unit_name']),
             'equipmentCategories' => Category::query()->equipmentKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
             'canManage'  => auth()->user()->isCompanyAdmin(),

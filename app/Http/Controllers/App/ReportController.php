@@ -105,7 +105,7 @@ class ReportController extends Controller
     {
         [$from, $to] = $this->statementRange($request);
 
-        $vendors = Vendor::query()->orderBy('name')->get(['id', 'name', 'type']);
+        $vendors = Vendor::query()->selectable()->orderBy('name')->get(['id', 'name', 'type']);
         $data    = $this->reports->supplierStatement($vendor, $from, $to);
 
         return Inertia::render('App/Reports/SupplierStatement', [

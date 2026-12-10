@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\Storage;
 //       the same code the Sales screen now uses.
 //
 //  Reported only, left as they are by decision (2026-12-08):
-//    - a cash box or a bank below zero: the real payment method of
+//    - a cash box, a bank or a wallet below zero: the real payment method of
 //      the old payments is not known, so only the company can correct
 //      them;
 //    - sales whose posted cost is a cent away from their lines (F13),
@@ -124,9 +124,9 @@ class RepairAuditFindings extends Command
     {
         $left = [];
 
-        // Neither the cash box nor the bank may be below zero from now on;
+        // None of the cash box, the bank and the wallet may be below zero from now on;
         // money already missing is for the company to explain, not for a repair.
-        foreach ([Account::CASH => 'negative_cash_box', Account::BANK => 'negative_bank'] as $code => $label) {
+        foreach ([Account::CASH => 'negative_cash_box', Account::BANK => 'negative_bank', Account::WALLET => 'negative_wallet'] as $code => $label) {
             $balance = round((float) DB::table('journal_lines')
                 ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
                 ->where('accounts.company_id', $companyId)

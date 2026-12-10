@@ -17,6 +17,15 @@ class Category extends Model
     // in the UI; only ever read by the depreciation command.
     public const DEFAULT_EQUIPMENT_USEFUL_LIFE_YEARS = 5;
 
+    /** The helper category opening-balance payables point at. */
+    public const SYSTEM_OPENING_NAME = 'Opening Balance';
+
+    /** Real categories only — not the system helper. */
+    public function scopeSelectable($query)
+    {
+        return $query->where('name', '!=', self::SYSTEM_OPENING_NAME);
+    }
+
     public function scopeExpenseKind($query)
     {
         return $query->where('kind', 'expense');

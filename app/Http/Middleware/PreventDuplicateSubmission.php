@@ -32,6 +32,19 @@ use Symfony\Component\HttpFoundation\Response;
 //  as the missing delete checks. A window protects every write route
 //  the moment it exists, including ones not written yet.
 //
+//  Two phases, so a SLOW connection cannot get round it:
+//    1. While the first request is still being processed its
+//       fingerprint is held as "running" (up to IN_FLIGHT_SECONDS),
+//       however long that takes. A repeat that arrives 20 seconds in,
+//       because the phone gave up waiting and the person pressed Save
+//       again, is refused instead of writing a second copy.
+//    2. Once the first request has FINISHED SUCCESSFULLY, the
+//       fingerprint is held for WINDOW_SECONDS more, counted from the
+//       moment it finished, not the moment it started.
+//  A request that FAILED (a validation error, a refusal, a crash)
+//  releases its fingerprint at once: nothing was saved, so the
+//  person must be free to correct it and send it again.
+//
 //  The window is deliberately short. Entering the same figure twice
 //  on purpose is a real thing people do — two identical 50 EGP cash
 //  sales in a row — and after WINDOW_SECONDS that goes through
@@ -41,8 +54,11 @@ use Symfony\Component\HttpFoundation\Response;
 // ══════════════════════════════════════════════════════════════════
 class PreventDuplicateSubmission
 {
-    /** How long one fingerprint blocks its own repeat. */
-    private const WINDOW_SECONDS = 8;
+    /** How long a fingerprint blocks its own repeat AFTER the first one was saved. */
+    private const WINDOW_SECONDS = 15;
+
+    /** The longest a single save is assumed to take. Only a safety net: the lock is released as soon as the request ends. */
+    private const IN_FLIGHT_SECONDS = 120;
 
     /**
      * Fields that differ between two otherwise identical submissions
@@ -63,7 +79,7 @@ class PreventDuplicateSubmission
         // reports whether it did. Two requests arriving together
         // therefore cannot both believe they were first, which a
         // has()-then-put() pair would allow.
-        if (! Cache::add($key, true, self::WINDOW_SECONDS)) {
+        if (! Cache::add($key, 'running', self::IN_FLIGHT_SECONDS)) {
             // Flashed rather than thrown as a validation error: there
             // is no field on any of these forms this belongs to, and
             // every page already renders flashed errors as a toast
@@ -73,7 +89,52 @@ class PreventDuplicateSubmission
             return back()->with('error', __('errors.duplicate_submission'));
         }
 
-        return $next($request);
+        try {
+            $response = $next($request);
+        } catch (\Throwable $e) {
+            // Nothing was saved, so a retry must be allowed.
+            Cache::forget($key);
+
+            throw $e;
+        }
+
+        if ($this->wasSaved($request, $response)) {
+            // Start the "just saved" window from NOW, not from when
+            // the request began, so a slow save is covered too.
+            Cache::put($key, 'done', self::WINDOW_SECONDS);
+        } else {
+            Cache::forget($key);
+        }
+
+        return $response;
+    }
+
+    /**
+     * Did this request actually save something?
+     *
+     * A failed request answers with an error status, or redirects
+     * back carrying validation errors or a flashed "error" (this app
+     * refuses many things that way). Those saved nothing, so they must
+     * not block the corrected resend.
+     */
+    private function wasSaved(Request $request, Response $response): bool
+    {
+        if ($response->getStatusCode() >= 400) {
+            return false;
+        }
+
+        if ($request->hasSession()) {
+            // Only what THIS request flashed (_flash.new). Plain has()
+            // would also see an error left over from the previous
+            // request, and wrongly call a good save a failure.
+            $flashedNow = (array) $request->session()->get('_flash.new', []);
+
+            if (in_array('errors', $flashedNow, true) || in_array('error', $flashedNow, true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

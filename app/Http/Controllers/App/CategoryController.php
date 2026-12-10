@@ -25,7 +25,7 @@ class CategoryController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $query = Category::query()->orderBy('name');
+        $query = Category::query()->selectable()->orderBy('name');
 
         if ($request->filled('kind')) {
             $query->where('kind', $request->string('kind'));

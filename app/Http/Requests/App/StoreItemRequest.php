@@ -36,7 +36,10 @@ class StoreItemRequest extends FormRequest
         $this->merge([
             'type'           => $this->type ?: 'trading',
             'uom'            => $this->uom ?: 'Carton',
-            'qty_per_uom'    => $this->qty_per_uom ?: 1,
+            // Only a truly empty box means "1". A typed 0 or negative
+            // number must reach validation and be refused, not be
+            // quietly turned into 1 (PHP's ?: treats 0 as empty).
+            'qty_per_uom'    => $this->filled('qty_per_uom') ? $this->qty_per_uom : 1,
             'base_unit_name' => $this->base_unit_name ?: 'unit',
         ]);
     }

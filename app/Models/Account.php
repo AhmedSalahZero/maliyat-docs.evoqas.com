@@ -17,6 +17,10 @@ class Account extends Model
     // since ids differ per company but codes don't. ──────────────
     public const CASH            = '1000';
     public const BANK            = '1010';
+    // Electronic wallets (Vodafone Cash, etc.). Kept apart from the bank
+    // so the Internal Money Transfer screen can show and protect its own
+    // balance. Payments made with the "wallet" method post here.
+    public const WALLET          = '1020';
     public const ACCOUNTS_RECEIVABLE = '1100';
     public const VAT_RECEIVABLE  = '1150';
     // Withholding Tax on SALES (a "debit" withholding): the customer
@@ -62,6 +66,7 @@ class Account extends Model
     public const STANDARD_CODES = [
         self::CASH              => ['Cash on Hand',            'نقدية بالصندوق',       'asset'],
         self::BANK              => ['Bank Account',            'حساب بنكي',            'asset'],
+        self::WALLET            => ['Electronic Wallet',       'محفظة إلكترونية',      'asset'],
         self::ACCOUNTS_RECEIVABLE => ['Accounts Receivable',   'ذمم مدينة (عملاء)',    'asset'],
         self::VAT_RECEIVABLE    => ['VAT Receivable (Input)',  'ضريبة مدخلات مستحقة',  'asset'],
         self::WITHHOLDING_TAX_RECEIVABLE => ['Withholding Tax Receivable (Debit)', 'ضريبة خصم من المنبع مستحقة (مدينة)', 'asset'],

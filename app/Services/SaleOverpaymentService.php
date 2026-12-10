@@ -135,7 +135,7 @@ class SaleOverpaymentService
                 'is_customer_credit' => true,
             ]);
 
-            $this->journal->postCustomerCreditReceipt($credit);
+            $this->journal->postCustomerCreditReceipt($credit, $payment);
             $creditId = $credit->id;
         }
 

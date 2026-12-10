@@ -15,8 +15,11 @@ use Illuminate\Validation\ValidationException;
 //
 //  The cash box (account 1000) can never hold less than nothing
 //  (audit F7), and neither can the bank (account 1010: bank transfer,
-//  InstaPay, wallet and Visa all post there). The bank was allowed an
-//  overdraft until 2026-12-08, when that decision was reversed.
+//  InstaPay and Visa post there) or the electronic wallet (account
+//  1020, from 2026-12-10; wallet payments made before then stay in
+//  1010). The bank was allowed an overdraft until 2026-12-08, when
+//  that decision was reversed; on 2026-12-10 the owner confirmed that
+//  none of the three may go below zero, for any reason.
 //
 //  How: the change runs inside a transaction that first locks the
 //  company row, so two people paying at the same moment are checked
@@ -26,7 +29,8 @@ use Illuminate\Validation\ValidationException;
 //  or on any later day. Reading the change from the ledger makes the
 //  check the same for every screen, whatever the change was: a new
 //  payment, an edit that reverses and re-posts, a deleted receipt, a
-//  moved date. When both accounts break, the cash box is named.
+//  moved date. When more than one account breaks, the first of cash
+//  box, bank, wallet is named.
 //
 //  Only a change that LOWERS an account can be refused. A change that
 //  adds money always goes through, also in a company whose account is
@@ -40,8 +44,11 @@ use Illuminate\Validation\ValidationException;
 // ══════════════════════════════════════════════════════════════════
 class CashBalanceGuard
 {
+    /** Money accounts that may never go below zero, in the order a refusal names them. */
+    private const GUARDED = [Account::CASH => 'cash', Account::BANK => 'bank', Account::WALLET => 'wallet'];
+
     /**
-     * Run $work and refuse it if it leaves the cash box or the bank below zero.
+     * Run $work and refuse it if it leaves the cash box, the bank or the wallet below zero.
      *
      * @template T
      *
@@ -64,7 +71,7 @@ class CashBalanceGuard
 
             $result = $work();
 
-            foreach ([Account::CASH => 'cash', Account::BANK => 'bank'] as $code => $account) {
+            foreach (self::GUARDED as $code => $account) {
                 $available = $this->shortfall($companyId, $code, $lastLineBefore);
 
                 if ($available) {
@@ -89,12 +96,16 @@ class CashBalanceGuard
             $message = 'errors.cash_not_enough_empty';
         }
 
-        // Callers name the cash box; the bank has the same keys.
-        if ($account === 'bank') {
-            $message = str_replace('errors.cash_', 'errors.bank_', $message);
+        // Callers name the cash box; the bank and the wallet have the same keys.
+        if ($account !== 'cash') {
+            $message = str_replace('errors.cash_', "errors.{$account}_", $message);
         }
 
-        $offerOpening = auth()->user()?->isCompanyAdmin() === true && ! $this->openingBalancePosted($companyId);
+        // The opening balance screen has no wallet line, so it is never
+        // offered for the wallet.
+        $offerOpening = $account !== 'wallet'
+            && auth()->user()?->isCompanyAdmin() === true
+            && ! $this->openingBalancePosted($companyId);
         $ways = $offerOpening ? "errors.{$account}_ways_opening" : "errors.{$account}_ways";
         $params = ['date' => $available['date'], 'available' => number_format($available['available'], 2)];
         $text = __($message, $params).' '.__($ways, $params);

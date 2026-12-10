@@ -238,4 +238,107 @@ class DuplicateSubmissionTest extends TestCase
 
         $this->assertSame(0, Sale::count());
     }
+
+    // ── A slow connection must not get round the guard ───────────
+
+    /** Runs a request through the guard alone, as the given user. */
+    private function throughTheGuard(array $body, \Closure $inner): \Symfony\Component\HttpFoundation\Response
+    {
+        $request = \Illuminate\Http\Request::create('/app/sales', 'POST', $body);
+        $request->setUserResolver(fn () => $this->admin);
+        $request->setLaravelSession(app('session.store'));
+
+        return app(\App\Http\Middleware\PreventDuplicateSubmission::class)->handle($request, $inner);
+    }
+
+    /**
+     * The phone gave up waiting and the person pressed Save again 30
+     * seconds into a save that was still running. The repeat must be
+     * refused, however long the first one takes.
+     */
+    public function test_a_repeat_while_a_very_slow_first_save_is_still_running_is_refused(): void
+    {
+        $body = ['amount' => 100, 'note' => 'slow'];
+        $repeatRan = false;
+
+        $first = $this->throughTheGuard($body, function () use ($body, &$repeatRan) {
+            $this->travel(30)->seconds();   // the first save is still going
+
+            $repeat = $this->throughTheGuard($body, function () use (&$repeatRan) {
+                $repeatRan = true;
+
+                return new \Illuminate\Http\Response('second copy written');
+            });
+            $this->assertTrue($repeat->isRedirection(), 'the repeat is sent back, not processed');
+
+            return new \Illuminate\Http\Response('first');
+        });
+
+        $this->assertFalse($repeatRan, 'the repeat must never reach the code that saves');
+        $this->assertSame('first', $first->getContent());
+    }
+
+    /** After a save finishes, the quiet period counts from the END of it. */
+    public function test_the_just_saved_window_counts_from_when_the_save_finished(): void
+    {
+        $body = ['amount' => 200];
+        $ok = fn () => new \Illuminate\Http\Response('saved');
+
+        $this->throughTheGuard($body, function () use ($ok) {
+            $this->travel(20)->seconds();   // a slow save
+
+            return $ok();
+        });
+
+        $this->travel(5)->seconds();        // 5 s after it finished: still a repeat
+        $this->assertTrue($this->throughTheGuard($body, $ok)->isRedirection());
+
+        $this->travel(11)->seconds();       // 16 s after it finished: a genuine second entry
+        $this->assertSame('saved', $this->throughTheGuard($body, $ok)->getContent());
+    }
+
+    /** Nothing was saved, so the corrected resend must be allowed straight away. */
+    public function test_a_failed_save_does_not_block_the_resend(): void
+    {
+        $bad = ['customer_id' => $this->customer->id, 'date' => '2026-09-01', 'mode' => 'now', 'lines' => []];
+
+        $this->post('/app/sales', $bad)->assertSessionHasErrors('lines');
+
+        // Same body again straight away: still the validation message, NOT "already saved".
+        $this->post('/app/sales', $bad)->assertSessionHasErrors('lines')->assertSessionMissing('error');
+
+        // And once corrected it saves.
+        $this->post('/app/sales', $this->salePayload())->assertSessionHasNoErrors();
+        $this->assertSame(1, Sale::count());
+    }
+
+    public function test_a_crash_does_not_block_the_retry(): void
+    {
+        $body = ['amount' => 300];
+
+        try {
+            $this->throughTheGuard($body, fn () => throw new \RuntimeException('database went away'));
+            $this->fail('the exception should pass through');
+        } catch (\RuntimeException) {
+            // expected
+        }
+
+        $this->assertSame('saved', $this->throughTheGuard($body, fn () => new \Illuminate\Http\Response('saved'))->getContent());
+    }
+
+    /** An error left over from the PREVIOUS request is not this request's failure. */
+    public function test_a_good_save_is_not_mistaken_for_a_failure_because_of_an_old_error(): void
+    {
+        $payload = $this->salePayload();
+
+        // The page before ended with an error toast; its flash data is still
+        // readable during this request (it is "old" data, dropped at the end).
+        $this->withSession(['error' => 'left over from the page before', '_flash' => ['old' => ['error'], 'new' => []]])
+            ->post('/app/sales', $payload)->assertSessionHasNoErrors();
+
+        // The save counted as a success, so an immediate repeat is stopped.
+        $this->post('/app/sales', $payload)->assertSessionHas('error');
+
+        $this->assertSame(1, Sale::count());
+    }
 }

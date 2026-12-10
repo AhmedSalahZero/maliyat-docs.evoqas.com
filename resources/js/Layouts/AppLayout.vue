@@ -43,6 +43,8 @@ import AppIcon from '@/Components/App/AppIcon.vue';
 import QuickRecordSheet from '@/Components/App/QuickRecordSheet.vue';
 import MenuSheet from '@/Components/App/MenuSheet.vue';
 import SettingsSheet from '@/Components/App/SettingsSheet.vue';
+import FeedbackModal from '@/Components/App/FeedbackModal.vue';
+import axios from 'axios';
 import { QUICK_RECORD_ACTIONS } from '@/constants/quickRecordActions';
 import { REPORTS } from '@/constants/reports';
 import { useBusinessType } from '@/composables/useBusinessType';
@@ -130,6 +132,33 @@ const quickRecordOpen = ref(false);
 const menuOpen        = ref(false);
 const settingsOpen    = ref(false);
 
+// Questions & Recommendations (top-bar button). `feedbackUnread` is the
+// number of replies from the super admin this user has not read yet; it
+// drives the dot on the button.
+const feedbackOpen   = ref(false);
+const feedbackUnread = ref(0);
+
+async function loadFeedbackUnread() {
+    // Every page remounts this layout; ask the server at most once a
+    // minute, and show the last answer in between. The answer belongs
+    // to one user: after a sign-out and another sign-in on the same
+    // tab it is not reused.
+    const now = Date.now();
+    const userId = auth.value?.user?.id ?? null;
+    if (window.__feedbackChecked && window.__feedbackChecked.userId === userId && now - window.__feedbackChecked.at < 60000) {
+        feedbackUnread.value = window.__feedbackChecked.unread;
+        return;
+    }
+
+    try {
+        const { data } = await axios.get(route('app.feedback.index'), { headers: { Accept: 'application/json' } });
+        feedbackUnread.value = data.unread ?? 0;
+        window.__feedbackChecked = { userId, at: now, unread: feedbackUnread.value };
+    } catch {
+        // A missing dot is harmless.
+    }
+}
+
 // Drives the active state on both the desktop "Settings" tab and the
 // mobile "Settings" bottom-nav button — true while on any of the
 // four pages SettingsSheet links to, even after the sheet itself has
@@ -179,6 +208,7 @@ function onToastEvent(event) {
 onMounted(() => {
     window.addEventListener('maliyat:toast', onToastEvent);
     if (auth.value?.user) authStore.init(auth.value.user);
+    loadFeedbackUnread();
 
     const flash = page.props.flash ?? {};
     if (flash.success) showFlashToast(flash.success, 'success');
@@ -244,6 +274,18 @@ watch(() => page.props.flash, (flash) => {
                         @click="toggleTheme"
                     >
                         <AppIcon :name="isDark ? 'sun' : 'moon'" />
+                    </button>
+
+                    <!-- Questions & Recommendations / أسئلة و توصيات -->
+                    <button
+                        type="button"
+                        class="theme-toggle feedback-btn"
+                        :aria-label="t('feedback_title')"
+                        :title="t('feedback_title')"
+                        @click="feedbackOpen = true"
+                    >
+                        <AppIcon name="feedback" />
+                        <span v-if="feedbackUnread > 0" class="feedback-btn__dot" aria-hidden="true"></span>
                     </button>
 
                     <button type="button" class="avatar" @click="menuOpen = true" :aria-label="t('nav_menu')">
@@ -371,6 +413,7 @@ watch(() => page.props.flash, (flash) => {
         <QuickRecordSheet v-model:open="quickRecordOpen" />
         <MenuSheet v-model:open="menuOpen" />
         <SettingsSheet v-model:open="settingsOpen" />
+        <FeedbackModal v-model:open="feedbackOpen" v-model:unread="feedbackUnread" :email="auth?.user?.email ?? ''" />
 
         <!-- ── Flash toast ─────────────────────────────────────── -->
         <div class="toast-stack">
@@ -384,6 +427,18 @@ watch(() => page.props.flash, (flash) => {
 </template>
 
 <style scoped>
+.feedback-btn { position: relative; }
+.feedback-btn__dot {
+    position: absolute;
+    top: 1px;
+    inset-inline-end: 1px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--color-danger, #d33);
+    border: 2px solid var(--color-surface, #fff);
+}
+
 /* Header avatar button needs no extra border/background — .avatar
    from app.css already covers the visual, this just makes the
    <button> reset behave like the old <div>. */

@@ -46,12 +46,12 @@ class OpeningBalanceService
     // Vendor used only for the referential-integrity requirement
     // that InventoryPurchase/EquipmentPurchase always have a
     // vendor_id — never shown to the user, never picked by them.
-    private const SYSTEM_VENDOR_NAME = 'Opening Balance';
+    private const SYSTEM_VENDOR_NAME = Vendor::SYSTEM_OPENING_NAME;
 
     // Category used only so Expense's required category_id has
     // something to point at. Doesn't drive any journal posting —
     // postOpeningBalancePayable() ignores it entirely.
-    private const SYSTEM_EXPENSE_CATEGORY_NAME = 'Opening Balance';
+    private const SYSTEM_EXPENSE_CATEGORY_NAME = Category::SYSTEM_OPENING_NAME;
 
     public function __construct(
         private readonly JournalService $journal,

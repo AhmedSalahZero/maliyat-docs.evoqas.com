@@ -20,8 +20,8 @@ use RuntimeException;
 //  QA audit fix (Sep 2026) — this seeder used to carry a working
 //  password as a literal:
 //
-//      'password' => 'ChangeMe@2026!'
-//      $this->command->info('... admin@maliyatdocs.app / ChangeMe@2026!');
+//      a fixed password written directly in this file, and the same
+//      password printed to the console after seeding
 //
 //  Three separate problems, all of them fixed here:
 //

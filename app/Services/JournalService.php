@@ -110,7 +110,7 @@ class JournalService
     public function postSaleReceipt(Payment $payment): void
     {
         $this->post($payment->company_id, $payment->date->toDateString(), 'Payment received against sale', $payment, [
-            ['account' => $this->cashAccountFor($payment->method), 'debit' => (float) $payment->amount],
+            ['account' => $this->cashAccountFor($payment->method, $payment), 'debit' => (float) $payment->amount],
             ['account' => Account::ACCOUNTS_RECEIVABLE, 'credit' => (float) $payment->amount],
         ]);
     }
@@ -124,7 +124,7 @@ class JournalService
     public function postStandaloneReceipt(Payment $payment): void
     {
         $this->post($payment->company_id, $payment->date->toDateString(), 'Cash receipt (no invoice)', $payment, [
-            ['account' => $this->cashAccountFor($payment->method), 'debit' => (float) $payment->amount],
+            ['account' => $this->cashAccountFor($payment->method, $payment), 'debit' => (float) $payment->amount],
             ['account' => Account::SALES_REVENUE, 'credit' => (float) $payment->amount],
         ]);
     }
@@ -137,10 +137,15 @@ class JournalService
      * a liability, until used against one of their invoices (audit
      * finding 4.6 — it used to be booked straight to Sales Revenue).
      */
-    public function postCustomerCreditReceipt(Payment $payment): void
+    /**
+     * $fromPayment: the receipt this credit was split from, when a sale
+     * was lowered. The credit is that same money, so it stays on the
+     * account the receipt was booked to.
+     */
+    public function postCustomerCreditReceipt(Payment $payment, ?Payment $fromPayment = null): void
     {
         $this->post($payment->company_id, $payment->date->toDateString(), 'Customer credit received (advance / overpayment)', $payment, [
-            ['account' => $this->cashAccountFor($payment->method), 'debit' => (float) $payment->amount],
+            ['account' => $this->cashAccountFor($payment->method, $fromPayment ?? $payment), 'debit' => (float) $payment->amount],
             ['account' => Account::CUSTOMER_CREDITS, 'credit' => (float) $payment->amount],
         ]);
     }
@@ -203,7 +208,7 @@ class JournalService
         if ($refund > 0) {
             $lines[] = ['account' => Account::ACCOUNTS_RECEIVABLE, 'debit' => $refund];
             $lines[] = [
-                'account' => $return->isCreditRefund() ? Account::CUSTOMER_CREDITS : $this->cashAccountFor($return->refund_method),
+                'account' => $return->isCreditRefund() ? Account::CUSTOMER_CREDITS : $this->cashAccountFor($return->refund_method, $return),
                 'credit'  => $refund,
             ];
         }
@@ -265,7 +270,7 @@ class JournalService
         $refund = (float) $return->refund_amount;
 
         if ($refund > 0 && ! $return->isCreditRefund()) {
-            $lines[] = ['account' => $this->cashAccountFor($return->refund_method), 'debit' => $refund];
+            $lines[] = ['account' => $this->cashAccountFor($return->refund_method, $return), 'debit' => $refund];
             $lines[] = ['account' => Account::ACCOUNTS_PAYABLE, 'credit' => $refund];
         }
 
@@ -443,6 +448,25 @@ class JournalService
     }
 
     /**
+     * Release labor estimate that will never be paid out through
+     * payroll — the ONLY way an estimate is ever credited back to
+     * Cost of Goods Sold (a ticked payroll can no longer do it, see
+     * ExpenseController::postExpenseJournal()).
+     *
+     *   Dr Production Labor Accrued   (the estimate is no longer owed)
+     *   Cr Cost of Goods Sold         (the batches cost less than we thought)
+     */
+    public function postProductionLaborCloseout(\App\Models\ProductionLaborCloseout $closeout): void
+    {
+        $amount = round((float) $closeout->amount, 2);
+
+        $this->post($closeout->company_id, $closeout->date->toDateString(), 'Production labor estimate closed out', $closeout, [
+            ['account' => Account::PRODUCTION_LABOR_ACCRUED, 'debit' => $amount],
+            ['account' => Account::COST_OF_GOODS_SOLD, 'credit' => $amount],
+        ]);
+    }
+
+    /**
      * What is still sitting in Production Labor Accrued (account
      * 2200): labour ESTIMATED on production runs that no real payroll
      * has cleared yet. Positive = owed (a credit balance).
@@ -470,22 +494,67 @@ class JournalService
             return 0.0;
         }
 
-        $balance = function (?string $upTo) use ($companyId, $account): float {
-            $row = DB::table('journal_lines')
-                ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-                ->where('journal_lines.company_id', $companyId)
-                ->where('journal_entries.company_id', $companyId)
-                ->where('journal_lines.account_id', $account->id)
-                ->when($upTo, fn ($q) => $q->whereDate('journal_entries.date', '<=', $upTo))
-                ->selectRaw('COALESCE(SUM(journal_lines.credit), 0) - COALESCE(SUM(journal_lines.debit), 0) as balance')
-                ->first();
+        // Compared with Y-m-d keys as text, so "2026-11-5" must become
+        // "2026-11-05" first.
+        $asOf = $asOf === null ? null : \Illuminate\Support\Carbon::parse($asOf)->toDateString();
+        $balanceByDay = $this->productionLaborBalanceByDay($companyId, $account->id);
+        $today = (float) ($balanceByDay->last() ?? 0.0);
 
-            return round((float) ($row->balance ?? 0), 2);
-        };
+        if ($asOf === null) {
+            $outstanding = $today;
+        } else {
+            // Clearing on $asOf lowers the balance of every later day
+            // too, so it may take only what is still there on the
+            // lowest of them (a close-out dated back must not take
+            // what a later close-out or payroll already used).
+            $outstanding = (float) ($balanceByDay->filter(fn ($balance, $day) => $day <= $asOf)->last() ?? 0.0);
 
-        $outstanding = $asOf ? min($balance($asOf), $balance(null)) : $balance(null);
+            foreach ($balanceByDay as $day => $balance) {
+                if ($day > $asOf) {
+                    $outstanding = min($outstanding, $balance);
+                }
+            }
+        }
+
+        $outstanding = round($outstanding, 2);
 
         return max(0.0, $outstanding);
+    }
+
+    /**
+     * The 2200 balance at the end of each day that has an entry,
+     * oldest first: estimates credited minus payroll and close-outs
+     * debited (positive = still waiting). One query.
+     *
+     * @return \Illuminate\Support\Collection<string, float> date => balance
+     */
+    public function productionLaborBalanceByDay(int $companyId, ?int $accountId = null): \Illuminate\Support\Collection
+    {
+        $accountId ??= Account::query()
+            ->where('company_id', $companyId)
+            ->where('code', Account::PRODUCTION_LABOR_ACCRUED)
+            ->value('id');
+
+        if ($accountId === null) {
+            return collect();
+        }
+
+        $running = 0.0;
+
+        return DB::table('journal_lines')
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->where('journal_lines.company_id', $companyId)
+            ->where('journal_entries.company_id', $companyId)
+            ->where('journal_lines.account_id', $accountId)
+            ->groupBy('journal_entries.date')
+            ->orderBy('journal_entries.date')
+            ->selectRaw('journal_entries.date as day, COALESCE(SUM(journal_lines.credit), 0) - COALESCE(SUM(journal_lines.debit), 0) as net')
+            ->get()
+            ->mapWithKeys(function ($row) use (&$running) {
+                $running = round($running + (float) $row->net, 2);
+
+                return [substr((string) $row->day, 0, 10) => $running];
+            });
     }
 
     /**
@@ -532,7 +601,7 @@ class JournalService
     {
         $this->post($payment->company_id, $payment->date->toDateString(), 'Payment made against bill', $payment, [
             ['account' => Account::ACCOUNTS_PAYABLE, 'debit' => (float) $payment->amount],
-            ['account' => $this->cashAccountFor($payment->method), 'credit' => (float) $payment->amount],
+            ['account' => $this->cashAccountFor($payment->method, $payment), 'credit' => (float) $payment->amount],
         ]);
     }
 
@@ -550,7 +619,7 @@ class JournalService
 
         $this->post($payment->company_id, $payment->date->toDateString(), 'Cash payment (no bill)', $payment, [
             ['account' => $account, 'debit' => (float) $payment->amount],
-            ['account' => $this->cashAccountFor($payment->method), 'credit' => (float) $payment->amount],
+            ['account' => $this->cashAccountFor($payment->method, $payment), 'credit' => (float) $payment->amount],
         ]);
     }
 
@@ -571,7 +640,7 @@ class JournalService
     public function postOpeningBalanceCash(Payment $payment): void
     {
         $this->post($payment->company_id, $payment->date->toDateString(), 'Opening balance — cash & bank', $payment, [
-            ['account' => $this->cashAccountFor($payment->method), 'debit' => (float) $payment->amount],
+            ['account' => $this->cashAccountFor($payment->method, $payment), 'debit' => (float) $payment->amount],
             ['account' => Account::OWNERS_EQUITY, 'credit' => (float) $payment->amount],
         ]);
     }
@@ -635,7 +704,7 @@ class JournalService
     {
         $this->post($custody->company_id, $custody->given_at->toDateString(), 'Custody handed out', $custody, [
             ['account' => Account::CUSTODY_ADVANCES, 'debit' => (float) $custody->amount],
-            ['account' => $this->cashAccountFor($custody->method), 'credit' => (float) $custody->amount],
+            ['account' => $this->cashAccountFor($custody->method, $custody), 'credit' => (float) $custody->amount],
         ]);
     }
 
@@ -665,7 +734,7 @@ class JournalService
         $extra    = (float) $custody->extra_reimbursed;
 
         if ($leftover > 0) {
-            $lines[] = ['account' => $this->cashAccountFor($custody->method), 'debit' => $leftover];
+            $lines[] = ['account' => $this->cashAccountFor($custody->method, $custody), 'debit' => $leftover];
         }
 
         // Clearing the advance by exactly its original amount, plus
@@ -675,7 +744,7 @@ class JournalService
         $lines[] = ['account' => Account::CUSTODY_ADVANCES, 'credit' => (float) $custody->amount];
 
         if ($extra > 0) {
-            $lines[] = ['account' => $this->cashAccountFor($custody->method), 'credit' => $extra];
+            $lines[] = ['account' => $this->cashAccountFor($custody->method, $custody), 'credit' => $extra];
         }
 
         $this->post($custody->company_id, $custody->settlement_date->toDateString(), 'Custody settled', $custody, $lines);
@@ -702,7 +771,7 @@ class JournalService
      */
     public function postOwnerTransaction(OwnerTransaction $transaction): void
     {
-        $cash = $this->cashAccountFor($transaction->method);
+        $cash = $this->cashAccountFor($transaction->method, $transaction);
         $amount = (float) $transaction->amount;
 
         $equityAccount = $transaction->category === 'profit_distribution'
@@ -727,6 +796,22 @@ class JournalService
         };
 
         $this->post($transaction->company_id, $transaction->date->toDateString(), $memo, $transaction, $lines);
+    }
+
+    /**
+     * Money moved between the company's own cash box, bank and
+     * electronic wallet. Nothing is earned or spent: one money account
+     * goes up by exactly what another goes down.
+     */
+    public function postInternalTransfer(\App\Models\InternalTransfer $transfer): void
+    {
+        [$from, $to] = \App\Models\InternalTransfer::accountsFor($transfer->type);
+        $amount = (float) $transfer->amount;
+
+        $this->post($transfer->company_id, $transfer->date->toDateString(), 'Internal money transfer', $transfer, [
+            ['account' => $to, 'debit' => $amount],
+            ['account' => $from, 'credit' => $amount],
+        ]);
     }
 
     /**
@@ -893,9 +978,55 @@ class JournalService
 
     // ── Account resolution helpers ───────────────────────────────
 
-    private function cashAccountFor(?string $method): string
+    /**
+     * The money account a payment method posts to.
+     *
+     * The wallet got its own account (1020) on 2026-12-10. A wallet
+     * record booked to the bank (1010) before that stays there: an
+     * edit must not move its money from the bank to the wallet.
+     */
+    private function cashAccountFor(?string $method, ?Model $record = null): string
     {
-        return $method === 'cash' ? Account::CASH : Account::BANK;
+        return match ($method) {
+            'cash'   => Account::CASH,
+            'wallet' => $this->walletAccountFor($record),
+            default  => Account::BANK,
+        };
+    }
+
+    /**
+     * A wallet record stays on the account its last entry used, as
+     * long as it was a wallet record before this edit too. A new
+     * record, or one just switched to the wallet, posts to 1020.
+     */
+    private function walletAccountFor(?Model $record): string
+    {
+        // A record deleted in this request (a receipt turned into credit
+        // in full) still has its entries, so only a never-saved one is
+        // skipped.
+        if ($record === null || $record->getKey() === null) {
+            return Account::WALLET;
+        }
+
+        $column = $record instanceof SaleReturn || $record instanceof PurchaseReturn ? 'refund_method' : 'method';
+        $before = app(\App\Support\PaymentMethodHistory::class)->before($record) ?? $record->getAttribute($column);
+
+        if ($before !== 'wallet') {
+            return Account::WALLET;
+        }
+
+        $lastAccount = DB::table('journal_lines')
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->where('journal_entries.company_id', $record->getAttribute('company_id'))
+            ->where('journal_entries.source_type', $record::class)
+            ->where('journal_entries.source_id', $record->getKey())
+            ->whereNull('journal_entries.reverses_id')
+            ->whereIn('accounts.code', [Account::BANK, Account::WALLET])
+            ->orderByDesc('journal_entries.id')
+            ->value('accounts.code');
+
+        return $lastAccount === Account::BANK ? Account::BANK : Account::WALLET;
     }
 
     /**

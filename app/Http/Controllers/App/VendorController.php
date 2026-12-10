@@ -34,6 +34,7 @@ class VendorController extends Controller
         // Paginated (was ->get(), loading every vendor/employee at
         // once — see QA audit M-4).
         $vendors = Vendor::query()
+            ->selectable()
             ->orderBy('name')
             ->paginate(20, ['id', 'name', 'type']);
 

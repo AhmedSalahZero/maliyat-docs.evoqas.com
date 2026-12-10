@@ -35,6 +35,8 @@ const PROTOTYPE_ICONS = {
 
 // New icons, drawn to match the same 20x20 / stroke style
 const NEW_ICONS = {
+    feedback: '<path d="M4 4h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 14H9l-4 3.5V14H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 4z"/><line x1="6.5" y1="8" x2="13.5" y2="8"/><line x1="6.5" y1="11" x2="11" y2="11"/>',
+    transfer: '<path d="M3 7h13"/><path d="M12.5 3.5 16 7l-3.5 3.5"/><path d="M17 14H4"/><path d="M7.5 10.5 4 14l3.5 3.5"/>',
     audit:    '<rect x="3" y="3" width="11" height="14" rx="1.5"/><line x1="6" y1="7" x2="11" y2="7"/><line x1="6" y1="10" x2="9" y2="10"/><circle cx="13.5" cy="13.5" r="3.5"/><line x1="16.2" y1="16.2" x2="18.5" y2="18.5"/>',
     install:  '<rect x="6" y="2.5" width="8" height="15" rx="1.6"/><path d="M10 6.5v6M7.8 10.3 10 12.5l2.2-2.2"/><line x1="9" y1="15.2" x2="11" y2="15.2"/>',
     home:     '<path d="M3 10.5 10 4l7 6.5"/><path d="M5 9v7a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9"/><path d="M8 17v-4h4v4"/>',

@@ -89,8 +89,8 @@ class ExpenseController extends Controller
             ]);
 
         return Inertia::render('App/Expenses/Index', [
-            'vendors'         => Vendor::query()->orderBy('name')->get(['id', 'name']),
-            'categories'      => Category::query()->expenseKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
+            'vendors'         => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
+            'categories'      => Category::query()->selectable()->expenseKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
             'paymentChannels' => PaymentChannel::query()->orderBy('name')->get(['id', 'name']),
             'expenses'        => $expenses,
             'recurringSeries' => $this->recurringSeriesSummary(),
@@ -161,6 +161,13 @@ class ExpenseController extends Controller
         $data = $request->validated();
 
         DB::transaction(function () use ($expense, $data) {
+            // A ticked payroll whose figures did not change keeps the
+            // estimate it settled when it was saved. Without this, an
+            // unchanged re-save of a payroll booked before the cap
+            // (2026-12-10) would settle less and rewrite an old month.
+            $settledBefore = $expense->is_production_labor ? $expense->production_labor_applied_snapshot : null;
+            $figuresBefore = [round((float) $expense->amount, 2), $expense->date->toDateString(), (bool) $expense->is_production_labor];
+
             $this->journal->reverseEntriesFor($expense);
 
             $expense->update([
@@ -173,7 +180,11 @@ class ExpenseController extends Controller
                 'is_production_labor' => ! $expense->is_opening_balance && (bool) ($data['is_production_labor'] ?? false),
             ]);
 
-            $this->postExpenseJournal($expense->fresh());
+            $fresh = $expense->fresh();
+            $unchanged = $settledBefore !== null
+                && $figuresBefore === [round((float) $fresh->amount, 2), $fresh->date->toDateString(), (bool) $fresh->is_production_labor];
+
+            $this->postExpenseJournal($fresh, $unchanged ? (float) $settledBefore : null);
             $this->paymentRecorder->rescaleInstallments($expense->fresh());
         });
 
@@ -238,7 +249,7 @@ class ExpenseController extends Controller
      * The amount THIS expense actually claims is stored back onto
      * it, so editing/deleting it later can be reversed correctly.
      */
-    private function postExpenseJournal(Expense $expense): void
+    private function postExpenseJournal(Expense $expense, ?float $keepSettled = null): void
     {
         // A supplier's opening balance was owed before the company
         // started using the app. Corrected here, it stays against
@@ -268,9 +279,22 @@ class ExpenseController extends Controller
         // double-cleared (the old "already claimed" sum is no longer
         // needed). On edit, this expense's own entry was reversed
         // just before this runs, so it is not counted against itself.
-        $availableToApply = $this->journal->productionLaborOutstanding(
-            (int) $expense->company_id,
-            $expense->date->toDateString(),
+        //
+        // CAPPED at this payroll's own amount. A payroll can only
+        // settle as much estimate as it is worth: a weekly payroll of
+        // 7,000 clears 7,000 of a 28,000 estimate and leaves 21,000
+        // waiting (that wage is still owed). Before this cap, one
+        // small ticked payroll wiped every older estimate and
+        // credited the difference to Cost of Goods Sold, which could
+        // push COGS below zero. An estimate that will never be paid
+        // is released on purpose, with "Close out remaining labor
+        // estimate" on the Production screen.
+        $availableToApply = $keepSettled ?? min(
+            (float) $expense->amount,
+            $this->journal->productionLaborOutstanding(
+                (int) $expense->company_id,
+                $expense->date->toDateString(),
+            ),
         );
 
         $expense->forceFill(['production_labor_applied_snapshot' => $availableToApply])->save();

@@ -119,7 +119,7 @@ class InventoryPurchaseController extends Controller
             ]);
 
         return Inertia::render('App/InventoryPurchases/Index', [
-            'vendors'         => Vendor::query()->orderBy('name')->get(['id', 'name']),
+            'vendors'         => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
             // Raw materials aren't sold directly — see the Item type
             // note in Item.php's class doc comment.
             'items'           => Item::query()->whereIn('type', ['trading', 'raw_material'])->orderBy('name')->get(['id', 'name', 'uom', 'qty_per_uom', 'base_unit_name']),

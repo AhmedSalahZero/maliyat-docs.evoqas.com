@@ -134,6 +134,10 @@ return [
 
     // ── Quantity returns ──────────────────────────────────────
     'sale_return_recorded'     => 'Sales return recorded.',
+    'transfer_recorded'        => 'Transfer recorded.',
+    'transfer_deleted'         => 'Transfer deleted.',
+    'labor_closeout_recorded'  => 'Labor estimate closed out.',
+    'labor_closeout_deleted'   => 'Close-out deleted. The labor estimate is waiting again.',
     'sale_return_deleted'      => 'Sales return deleted.',
     'purchase_return_recorded' => 'Purchase return recorded.',
     'purchase_return_deleted'  => 'Purchase return deleted.',

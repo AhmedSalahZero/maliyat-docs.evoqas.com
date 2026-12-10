@@ -79,6 +79,16 @@ class ProductionOrderController extends Controller
             // no category picker left to feed.
             // 'expenseCategories' => Category::query()->expenseKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
             'orders'           => $orders,
+            // Labor estimated on runs that no payroll has settled yet,
+            // and the times the owner released some of it on purpose.
+            'laborWaiting'     => app(\App\Services\JournalService::class)->productionLaborOutstanding((int) auth()->user()->company_id),
+            'laborCloseouts'   => \App\Models\ProductionLaborCloseout::query()
+                ->latest('date')->latest('id')->limit(10)
+                ->get(['id', 'date', 'amount', 'note'])
+                ->map(fn ($c) => [
+                    'id' => $c->id, 'date' => $c->date->toDateString(),
+                    'amount' => (float) $c->amount, 'note' => $c->note,
+                ]),
         ]);
     }
 
@@ -105,10 +115,31 @@ class ProductionOrderController extends Controller
      */
     public function update(UpdateProductionOrderRequest $request, ProductionOrder $productionOrder): RedirectResponse
     {
-        $this->companyLock->run((int) $productionOrder->company_id, function () use ($request, $productionOrder) {
+        $problem = $this->companyLock->run((int) $productionOrder->company_id, function () use ($request, $productionOrder) {
             $request->revalidateUnderLock();
-            $this->productionOrders->update($productionOrder, $request->validated());
+            $productionOrder->refresh();
+            $data = $request->validated();
+
+            // Read under the lock, so a close-out or payroll saved at
+            // the same moment is counted.
+            if ($problem = $this->productionOrders->laborSettledProblem($productionOrder, (float) ($data['labor_cost'] ?? 0), $data['date'])) {
+                return $problem;
+            }
+
+            $this->productionOrders->update($productionOrder, $data);
+
+            return null;
         });
+
+        if ($problem !== null) {
+            // On the field the user changed: the date when only the
+            // date moved, the labor otherwise.
+            $field = (float) $request->validated('labor_cost', 0) >= (float) $productionOrder->labor_cost
+                && \Illuminate\Support\Carbon::parse($request->validated('date'))->toDateString() !== $productionOrder->date->toDateString()
+                ? 'date' : 'labor_cost';
+
+            return back()->with('error', $problem)->withErrors([$field => $problem]);
+        }
 
         return back()->with('success', 'Production order updated.');
     }
@@ -132,6 +163,10 @@ class ProductionOrderController extends Controller
             ]);
 
             if ($problem) {
+                return back()->with('error', $problem);
+            }
+
+            if ($problem = $this->productionOrders->laborSettledProblem($productionOrder, 0.0, $productionOrder->date->toDateString(), deleting: true)) {
                 return back()->with('error', $problem);
             }
 

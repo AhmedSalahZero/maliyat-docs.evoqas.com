@@ -314,6 +314,13 @@ class TenantIsolationAndCachingTest extends TestCase
         $manifest = json_decode(file_get_contents($manifestPath), true);
         $this->assertIsArray($manifest);
 
+        // Without git (a plain folder on a PC) there is nothing to compare with.
+        $inside = [];
+        exec('cd '.escapeshellarg(base_path()).' && git rev-parse --is-inside-work-tree 2>&1', $inside);
+        if (trim($inside[0] ?? '') !== 'true') {
+            $this->markTestSkipped('This folder is not a git repository, so committed assets cannot be checked here.');
+        }
+
         $tracked = [];
         exec('cd '.escapeshellarg(base_path()).' && git ls-files public/build', $tracked);
         $tracked = array_flip($tracked);

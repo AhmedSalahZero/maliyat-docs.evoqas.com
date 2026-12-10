@@ -13,6 +13,19 @@ class Vendor extends Model
 
     protected $fillable = ['company_id', 'name', 'type'];
 
+    /**
+     * The helper supplier the Opening Balance screen files opening
+     * stock and equipment under. People never pick it, so every
+     * list and dropdown leaves it out (see scopeSelectable).
+     */
+    public const SYSTEM_OPENING_NAME = 'Opening Balance';
+
+    /** Real suppliers and employees only — not the system helper. */
+    public function scopeSelectable($query)
+    {
+        return $query->where('name', '!=', self::SYSTEM_OPENING_NAME);
+    }
+
     public function expenses(): HasMany
     {
         return $this->hasMany(Expense::class);

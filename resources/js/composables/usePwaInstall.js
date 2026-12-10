@@ -69,9 +69,14 @@ function isSnoozed() {
 
 function isStandaloneDisplay() {
     if (typeof window === 'undefined') return false
+    // A very old browser or embedded viewer may not have matchMedia; the
+    // delayed install-banner timer must then do nothing, not throw.
+    const media = typeof window.matchMedia === 'function'
+        ? (query) => window.matchMedia(query)?.matches === true
+        : () => false
     return (
-        window.matchMedia('(display-mode: standalone)').matches ||
-        window.matchMedia('(display-mode: fullscreen)').matches ||
+        media('(display-mode: standalone)') ||
+        media('(display-mode: fullscreen)') ||
         window.navigator.standalone === true
     )
 }
