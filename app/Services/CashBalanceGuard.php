@@ -120,7 +120,6 @@ class CashBalanceGuard
         throw ValidationException::withMessages([$field => $text]);
     }
 
-    /** The opening balance can still be entered or corrected (six months from the company's creation). */
     /**
      * Raising the opening cash or bank only helps on or after the opening
      * date: a day before it is short whatever the opening figure is.

@@ -188,6 +188,38 @@ function openLine(kind, row = null) {
     editing.value = { kind, id: row?.id ?? null };
 }
 
+// Collections and payments on an opening line are ordinary later
+// transactions: anyone may correct them, also when the line itself can
+// no longer be edited (an employee, or after the six months).
+function openPayments(kind, row) {
+    lineForm.value = useForm({});
+    editing.value = { kind, id: row.id, paymentsOnly: true };
+}
+
+// A new purchase date, or a type with another useful life, changes the
+// depreciation before the app, which the server works out again when the
+// field is empty: empty it so the figure shown is not taken for the one
+// that will be kept. A figure typed after that is used as given.
+const usefulLifeOf = (categoryId) => categoryList.value.find((c) => c.id === categoryId)?.useful_life_years ?? null;
+watch(
+    () => (editing.value?.kind === 'equipment' && editing.value.id
+        ? [lineForm.value.date, usefulLifeOf(lineForm.value.category_id)] : null),
+    (now, before) => {
+        if (now && before && (now[0] !== before[0] || now[1] !== before[1])) {
+            lineForm.value.accumulated_depreciation = null;
+        }
+    },
+);
+
+// The Payments window has nothing left to show once its last payment
+// is removed (the page reloads with the line's new list).
+watch(
+    () => (editing.value?.paymentsOnly ? (editingRow.value?.payments?.length ?? 0) : null),
+    (count) => {
+        if (count === 0) editing.value = null;
+    },
+);
+
 // Read from the page props, not copied when the window opened: after a
 // payment is removed in the window the page reloads and this follows.
 const editingRow = computed(() => {
@@ -311,6 +343,12 @@ const categoryLabel = (row) => (locale.value === 'ar' && row.category_name_ar ? 
                         <button type="button" class="btn btn-ghost btn-sm" @click="openLine(section.kind, row)">{{ t('ob_edit') }}</button>
                         <button type="button" class="btn btn-ghost btn-sm ob-delete" :disabled="deleting" @click="askDelete(section.kind, row)">{{ t('ob_delete') }}</button>
                     </span>
+                    <button
+                        v-else-if="row.payments?.length"
+                        type="button"
+                        class="btn btn-ghost btn-sm ob-payments-btn"
+                        @click="openPayments(section.kind, row)"
+                    >{{ t('ob_payments_btn') }}</button>
                 </div>
                 <button v-if="canEdit" type="button" class="btn btn-ghost btn-sm" @click="openLine(section.kind)">+ {{ t(section.add) }}</button>
             </div>
@@ -491,7 +529,7 @@ const categoryLabel = (row) => (locale.value === 'ar' && row.category_name_ar ? 
                     <div class="modal-sheet__handle"></div>
                     <h2 class="ob-modal__title">{{ modalTitle }}</h2>
 
-                    <form id="ob-line-form" class="ob-modal__form" @submit.prevent="saveLine">
+                    <form v-if="!editing.paymentsOnly" id="ob-line-form" class="ob-modal__form" @submit.prevent="saveLine">
 
                     <template v-if="editing.kind === 'cash-bank'">
                         <div class="field">
@@ -621,11 +659,13 @@ const categoryLabel = (row) => (locale.value === 'ar' && row.category_name_ar ? 
                         @create-channel="createChannel"
                     />
 
-                    <p class="ob-help ob-recalc-hint">{{ t('ob_recalc_hint') }}</p>
+                    <p v-if="!editing.paymentsOnly" class="ob-help ob-recalc-hint">{{ t('ob_recalc_hint') }}</p>
 
                     <div class="ob-modal__actions">
-                        <button type="button" class="btn btn-ghost" :disabled="lineForm.processing" @click="closeLine">{{ t('cancelBtn') }}</button>
-                        <button type="submit" form="ob-line-form" class="btn btn-primary" :disabled="lineForm.processing">
+                        <button type="button" class="btn btn-ghost" :disabled="lineForm.processing" @click="closeLine">
+                            {{ editing.paymentsOnly ? t('feedback_close') : t('cancelBtn') }}
+                        </button>
+                        <button v-if="!editing.paymentsOnly" type="submit" form="ob-line-form" class="btn btn-primary" :disabled="lineForm.processing">
                             {{ lineForm.processing ? t('ob_saving') : t('ob_save') }}
                         </button>
                     </div>

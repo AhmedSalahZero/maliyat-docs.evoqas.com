@@ -14,7 +14,9 @@ use Tests\TestCase;
  * The reminder a company admin sees until the opening balance is
  * entered (request 2026-12-15): only to a company admin, only while the
  * company has posted none, only during the six months after the company
- * was created, and never again once "Do not show this again" is ticked.
+ * was created, once a day (decision 2026-12-15: the first time the app
+ * is opened each day, on any tab or device), and never again once
+ * "Do not show this again" is ticked.
  */
 class OpeningBalancePromptTest extends TestCase
 {
@@ -76,11 +78,35 @@ class OpeningBalancePromptTest extends TestCase
         $this->assertFalse($this->prompt($this->admin)['show']);
     }
 
+    public function test_closing_it_hides_it_for_the_rest_of_the_day_on_every_device(): void
+    {
+        $this->actingAs($this->admin)->patch('/app/preferences/opening-balance-prompt', ['dont_show' => false])->assertRedirect();
+
+        $admin = $this->admin->fresh();
+        $this->assertNull($admin->opening_balance_prompt_dismissed_at, 'Later is not "do not show again"');
+        $this->assertFalse($this->prompt($admin)['show'], 'Same day, any page or device');
+
+        $this->travelTo(Carbon::parse('2026-12-15 23:59:00'));
+        $this->assertFalse($this->prompt($admin->fresh())['show']);
+
+        // The next day, Cairo time, it shows again.
+        $this->travelTo(Carbon::parse('2026-12-16 00:01:00'));
+        $this->assertTrue($this->prompt($admin->fresh())['show']);
+    }
+
+    public function test_a_new_day_shows_it_even_without_closing_it_the_day_before(): void
+    {
+        $this->assertTrue($this->prompt($this->admin)['show']);
+        $this->assertTrue($this->prompt($this->admin->fresh())['show'], 'Not closed yet: it stays until a button is pressed');
+    }
+
     public function test_do_not_show_again_is_remembered_for_that_admin_only(): void
     {
         $other = User::factory()->companyAdmin($this->company)->create();
 
-        $this->actingAs($this->admin)->patch('/app/preferences/opening-balance-prompt')->assertRedirect();
+        $this->actingAs($this->admin)->patch('/app/preferences/opening-balance-prompt', ['dont_show' => true])->assertRedirect();
+
+        $this->travelTo(Carbon::parse('2026-12-20 09:00:00'));
 
         $this->assertNotNull($this->admin->fresh()->opening_balance_prompt_dismissed_at);
         $this->assertFalse($this->prompt($this->admin->fresh())['show']);

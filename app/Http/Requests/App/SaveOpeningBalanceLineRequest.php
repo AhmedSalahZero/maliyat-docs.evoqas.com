@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests\App;
 
+use App\Models\EquipmentPurchase;
 use App\Models\OpeningBalance;
+use App\Services\OpeningBalanceService;
 use App\Support\FinancialRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -64,11 +66,26 @@ class SaveOpeningBalanceLineRequest extends FormRequest
 
             $accumulated = $this->input('accumulated_depreciation');
 
+            // The figure the form showed, left as it was: the service scales
+            // it with a new cost, so it can never end above that cost.
+            if ($accumulated !== null && $accumulated !== '' && $this->isTheShownFigure((float) $accumulated)) {
+                return;
+            }
+
             if ($accumulated !== null && $accumulated !== ''
                 && (float) $accumulated > (float) $this->input('amount') + FinancialRules::AMOUNT_TOLERANCE) {
                 $validator->errors()->add('accumulated_depreciation', __('errors.ob_accumulated_depreciation_too_high'));
             }
         });
+    }
+
+    private function isTheShownFigure(float $accumulated): bool
+    {
+        $id = $this->route('id');
+        $asset = $id ? EquipmentPurchase::query()->where('is_opening_balance', true)->find($id) : null;
+
+        return $asset !== null
+            && FinancialRules::amountsEqual($accumulated, app(OpeningBalanceService::class)->beforeAppDepreciation($asset));
     }
 
     /** @return list<string> */

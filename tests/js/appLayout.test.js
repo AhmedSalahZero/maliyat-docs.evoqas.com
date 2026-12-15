@@ -280,7 +280,7 @@ describe('questions and tutorials buttons', () => {
 
 describe('opening balance reminder', () => {
     const reminded = (props = {}, prompt = { show: true, last_day: '2027-06-14' }) => open(props, { openingBalancePrompt: prompt })
-    beforeEach(() => { sessionStorage.clear(); router.patch.mockReset(); router.visit.mockReset() })
+    beforeEach(() => { router.patch.mockReset(); router.visit.mockReset() })
 
     test('a new company\'s admin is invited, with the last day', async () => {
         const w = await reminded()
@@ -289,10 +289,11 @@ describe('opening balance reminder', () => {
         expect(box.text()).toContain('14 Jun 2027')
     })
 
-    test('Later by one user does not hide it for another user in the same tab', async () => {
+    test('a click outside the box does not close it', async () => {
         const w = await reminded()
-        await w.find('.ob-prompt .btn-ghost').trigger('click')
-        expect((await reminded({ id: 2 })).find('.ob-prompt').exists()).toBe(true)
+        await w.find('.modal-backdrop').trigger('click')
+        expect(w.find('.ob-prompt').exists()).toBe(true)
+        expect(router.patch).not.toHaveBeenCalled()
     })
 
     test('nothing when the server says not to', async () => {
@@ -305,27 +306,28 @@ describe('opening balance reminder', () => {
         expect((await reminded()).find('.ob-prompt').exists()).toBe(false)
     })
 
-    test('Later closes it for this visit without telling the server', async () => {
+    test('Later closes it and tells the server, so it stays away for the rest of the day', async () => {
         const w = await reminded()
         await w.find('.ob-prompt .btn-ghost').trigger('click')
         expect(w.find('.ob-prompt').exists()).toBe(false)
-        expect(router.patch).not.toHaveBeenCalled()
-        expect((await reminded()).find('.ob-prompt').exists()).toBe(false)
+        expect(router.patch).toHaveBeenCalledWith('/app.preferences.opening-balance-prompt', { dont_show: false }, expect.objectContaining({ preserveScroll: true }))
     })
 
     test('"Do not show this again" is saved on the server when it is closed', async () => {
         const w = await reminded()
         await w.find('.ob-prompt input[type=checkbox]').setValue(true)
         await w.find('.ob-prompt .btn-ghost').trigger('click')
-        expect(router.patch).toHaveBeenCalledWith('/app.preferences.opening-balance-prompt', {}, expect.objectContaining({ preserveScroll: true }))
+        expect(router.patch).toHaveBeenCalledWith('/app.preferences.opening-balance-prompt', { dont_show: true }, expect.objectContaining({ preserveScroll: true }))
     })
 
-    test('the button goes to the opening balance page', async () => {
+    test('the button saves today\'s close first, then goes to the opening balance page', async () => {
         const w = await reminded()
         await w.find('.ob-prompt .btn-primary').trigger('click')
-        expect(router.visit).toHaveBeenCalledWith('/app.opening-balance.index')
-        expect(router.patch).not.toHaveBeenCalled()
         expect(w.find('.ob-prompt').exists()).toBe(false)
+        expect(router.patch).toHaveBeenCalledWith('/app.preferences.opening-balance-prompt', { dont_show: false }, expect.anything())
+        expect(router.visit).not.toHaveBeenCalled()
+        router.patch.mock.calls[0][2].onFinish()
+        expect(router.visit).toHaveBeenCalledWith('/app.opening-balance.index')
     })
 
     test('going to the page with the box ticked saves the choice first, then goes', async () => {

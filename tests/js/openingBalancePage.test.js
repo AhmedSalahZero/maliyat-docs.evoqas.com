@@ -22,7 +22,7 @@ const header = (over = {}) => ({ status: 'draft', opening_date: '2026-01-01', ca
 const lists = {
     customers: [{ id: 1, name: 'Salma' }], vendors: [{ id: 2, name: 'Drinks Co' }],
     items: [{ id: 3, name: 'Cola', qty_per_uom: 24, base_unit_name: 'can', uom: 'Carton' }, { id: 4, name: 'Pen', qty_per_uom: 1, base_unit_name: 'pc' }],
-    equipmentCategories: [{ id: 5, name: 'Machines' }],
+    equipmentCategories: [{ id: 5, name: 'Machines', useful_life_years: 10 }, { id: 6, name: 'Vans', useful_life_years: 5 }, { id: 7, name: 'Tools', useful_life_years: 10 }],
 }
 const open = (over = {}) => openPage(Page, { header: header(), lines: null, canManage: true, ...lists, ...over }, layout)
 const btn = (w, text) => w.findAll('button').find((b) => b.text() === text)
@@ -239,6 +239,62 @@ describe('after posting', () => {
         const w = posted({ canManage: false })
         expect(w.find('.ob-line-actions').exists()).toBe(false)
         expect(btn(w, 'Edit')).toBeUndefined()
+    })
+
+    const paidLines = () => ({ customers: [{ id: 7, customer_id: 1, customer_name: 'Salma', amount: 700, paid: 200, payments: [{ id: 31, date: '2026-02-01', amount: 200, method: 'cash', payment_channel_id: null }] }], suppliers: [], inventory: [], equipment: [] })
+
+    test.each([
+        ['an employee', { canManage: false }],
+        ['the admin after the six months', { windowOpen: false }],
+    ])('%s can still open the payments of a paid line, without its figures', async (_, over) => {
+        const w = posted({ lines: paidLines(), ...over })
+        await w.find('.ob-line .ob-payments-btn').trigger('click')
+        expect(w.find('.ob-modal .edit-payments').text()).toContain('EGP 200.00')
+        expect(w.find('.ob-modal form').exists()).toBe(false)
+        expect(w.find('.ob-modal button[type=submit]').exists()).toBe(false)
+    })
+
+    test('no separate Payments button while the line itself can be edited, nor for an unpaid line', () => {
+        expect(posted({ lines: paidLines() }).find('.ob-payments-btn').exists()).toBe(false)
+        expect(posted({ canManage: false }).find('.ob-payments-btn').exists()).toBe(false)
+    })
+
+    test('a new purchase date or type empties the depreciation field, to be worked out again', async () => {
+        const van = { id: 9, name: 'Van', category_id: 5, category_name: 'Machines', amount: 30000, date: '2024-01-01', accumulated_depreciation: 12000 }
+        for (const change of [(f) => { f.date = '2024-06-01' }, (f) => { f.category_id = 6 }]) {
+            const w = posted({ lines: { customers: [], suppliers: [], inventory: [], equipment: [van] } })
+            await w.findAll('.ob-section').at(4).find('.ob-line .btn-ghost').trigger('click')
+            expect(state(w).lineForm.accumulated_depreciation).toBe(12000)
+            change(state(w).lineForm)
+            await w.vm.$nextTick()
+            expect(state(w).lineForm.accumulated_depreciation).toBe(null)
+        }
+    })
+
+    test('a new type with the same useful life keeps the depreciation field', async () => {
+        const van = { id: 9, name: 'Van', category_id: 5, category_name: 'Machines', amount: 30000, date: '2024-01-01', accumulated_depreciation: 12000 }
+        const w = posted({ lines: { customers: [], suppliers: [], inventory: [], equipment: [van] } })
+        await w.findAll('.ob-section').at(4).find('.ob-line .btn-ghost').trigger('click')
+        state(w).lineForm.category_id = 7
+        await w.vm.$nextTick()
+        expect(state(w).lineForm.accumulated_depreciation).toBe(12000)
+    })
+
+    test('the Payments window closes once its last payment is removed', async () => {
+        const w = posted({ lines: paidLines(), windowOpen: false })
+        await w.find('.ob-line .ob-payments-btn').trigger('click')
+        expect(w.find('.ob-modal').exists()).toBe(true)
+        await w.setProps({ lines: { ...paidLines(), customers: [{ ...paidLines().customers[0], paid: 0, payments: [] }] } })
+        expect(w.find('.ob-modal').exists()).toBe(false)
+    })
+
+    test('the cost alone keeps the depreciation field as it is', async () => {
+        const van = { id: 9, name: 'Van', category_id: 5, category_name: 'Machines', amount: 30000, date: '2024-01-01', accumulated_depreciation: 12000 }
+        const w = posted({ lines: { customers: [], suppliers: [], inventory: [], equipment: [van] } })
+        await w.findAll('.ob-section').at(4).find('.ob-line .btn-ghost').trigger('click')
+        state(w).lineForm.amount = 10000
+        await w.vm.$nextTick()
+        expect(state(w).lineForm.accumulated_depreciation).toBe(12000)
     })
 
     test('after the six months nothing can be changed', () => {

@@ -50,7 +50,14 @@ class OpeningBalanceController extends Controller
             'customers'  => Customer::query()->orderBy('name')->get(['id', 'name']),
             'vendors'    => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
             'items'      => Item::query()->orderBy('name')->get(['id', 'name', 'uom', 'qty_per_uom', 'base_unit_name']),
-            'equipmentCategories' => Category::query()->equipmentKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
+            // With the useful life: the Edit window empties the depreciation
+            // field only when a new type changes it.
+            'equipmentCategories' => Category::query()->equipmentKind()->orderBy('name')
+                ->get(['id', 'name', 'name_ar', 'default_useful_life_years'])
+                ->map(fn (Category $c) => [
+                    'id' => $c->id, 'name' => $c->name, 'name_ar' => $c->name_ar,
+                    'useful_life_years' => (int) ($c->default_useful_life_years ?? Category::DEFAULT_EQUIPMENT_USEFUL_LIFE_YEARS),
+                ]),
             'paymentChannels' => PaymentChannel::query()->orderBy('name')->get(['id', 'name']),
             'canManage'  => auth()->user()->isCompanyAdmin(),
             'windowOpen' => OpeningBalanceWindow::isOpen($company),

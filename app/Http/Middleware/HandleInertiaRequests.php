@@ -140,7 +140,8 @@ class HandleInertiaRequests extends Middleware
     {
         $user = $request->user();
 
-        if (! $user?->company_id || ! $user->isCompanyAdmin() || $user->opening_balance_prompt_dismissed_at !== null) {
+        if (! $user?->company_id || ! $user->isCompanyAdmin() || $user->opening_balance_prompt_dismissed_at !== null
+            || $user->opening_balance_prompt_seen_on?->isSameDay(today())) {
             return ['show' => false, 'last_day' => null];
         }
 

@@ -358,9 +358,16 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
             return back();
         })->name('preferences.theme')->withoutMiddleware('no-duplicate');
 
-        // "Do not show this again" on the opening balance reminder.
+        // The opening balance reminder was closed: hide it for the rest of
+        // today, or for good when "Do not show this again" was ticked.
         Route::patch('/preferences/opening-balance-prompt', function (Request $request) {
-            $request->user()->forceFill(['opening_balance_prompt_dismissed_at' => now()])->save();
+            $request->validate(['dont_show' => ['sometimes', 'boolean']]);
+            $user = $request->user();
+            $user->forceFill(['opening_balance_prompt_seen_on' => today()->toDateString()]);
+            if ($request->boolean('dont_show')) {
+                $user->forceFill(['opening_balance_prompt_dismissed_at' => now()]);
+            }
+            $user->save();
 
             return back();
         })->name('preferences.opening-balance-prompt')->withoutMiddleware('no-duplicate');

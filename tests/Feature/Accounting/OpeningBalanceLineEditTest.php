@@ -459,8 +459,8 @@ class OpeningBalanceLineEditTest extends TestCase
 
     public function test_a_new_purchase_date_works_out_the_depreciation_before_the_app_again(): void
     {
-        // The form shows the 6,000 typed at first; only the date moves.
-        $this->ok('PUT', "/app/opening-balance/equipment/{$this->van()->id}", $this->vanRow(['date' => '2024-01-01']));
+        // Only the date moves; the form empties the depreciation field.
+        $this->ok('PUT', "/app/opening-balance/equipment/{$this->van()->id}", $this->vanRow(['date' => '2024-01-01', 'accumulated_depreciation' => null]));
 
         // 24 months before 2026-01-01 at 500 a month.
         $this->assertMoney(12000.00, app(\App\Services\OpeningBalanceService::class)->beforeAppDepreciation($this->van()->fresh()));
@@ -483,8 +483,17 @@ class OpeningBalanceLineEditTest extends TestCase
 
         // Machine: 10 years, 250 a month, 24 months.
         $this->ok('PUT', "/app/opening-balance/equipment/{$this->van()->id}", $this->vanRow([
-            'date' => '2024-01-01', 'accumulated_depreciation' => 12000, 'category_id' => $this->equipmentCategory('Machine')->id,
+            'date' => '2024-01-01', 'accumulated_depreciation' => null, 'category_id' => $this->equipmentCategory('Machine')->id,
         ]));
+
+        $this->assertMoney(6000.00, app(\App\Services\OpeningBalanceService::class)->beforeAppDepreciation($this->van()->fresh()));
+        $this->assertLedgerBalanced();
+    }
+
+    public function test_the_same_figure_typed_again_after_a_new_date_is_kept(): void
+    {
+        // The field was emptied by the new date and the books figure typed back in.
+        $this->ok('PUT', "/app/opening-balance/equipment/{$this->van()->id}", $this->vanRow(['date' => '2024-01-01', 'accumulated_depreciation' => 6000]));
 
         $this->assertMoney(6000.00, app(\App\Services\OpeningBalanceService::class)->beforeAppDepreciation($this->van()->fresh()));
         $this->assertLedgerBalanced();
@@ -495,6 +504,29 @@ class OpeningBalanceLineEditTest extends TestCase
         $this->ok('PUT', "/app/opening-balance/equipment/{$this->van()->id}", $this->vanRow(['date' => '2024-01-01', 'accumulated_depreciation' => 9000]));
 
         $this->assertMoney(9000.00, app(\App\Services\OpeningBalanceService::class)->beforeAppDepreciation($this->van()->fresh()));
+    }
+
+    public function test_a_lower_cost_with_the_shown_depreciation_left_as_is_is_scaled_not_refused(): void
+    {
+        // 30,000 -> 5,000, the field still shows 6,000: 6,000 x 5,000 / 30,000 = 1,000.
+        $this->ok('PUT', "/app/opening-balance/equipment/{$this->van()->id}", $this->vanRow(['amount' => 5000]));
+
+        $this->assertMoney(1000.00, app(\App\Services\OpeningBalanceService::class)->beforeAppDepreciation($this->van()->fresh()));
+    }
+
+    public function test_a_typed_depreciation_above_the_cost_is_still_refused(): void
+    {
+        $this->assertTrue($this->wasRefused('PUT', "/app/opening-balance/equipment/{$this->van()->id}", $this->vanRow(['amount' => 5000, 'accumulated_depreciation' => 7000])));
+        $this->assertMoney(6000.00, app(\App\Services\OpeningBalanceService::class)->beforeAppDepreciation($this->van()->fresh()));
+    }
+
+    public function test_saving_the_first_entry_again_from_another_tab_gives_a_message(): void
+    {
+        $response = $this->post('/app/opening-balance', ['opening_date' => '2026-01-01', 'cash_amount' => 2000]);
+
+        $this->assertLessThan(500, $response->getStatusCode());
+        $response->assertSessionHasErrors(['opening_date' => __('errors.ob_already_posted')]);
+        $this->assertMoney(50000.00, (float) \App\Models\OpeningBalance::query()->value('cash_amount'), 'nothing changed');
     }
 
     public function test_the_opening_cash_is_not_suggested_for_a_day_before_the_opening_date(): void

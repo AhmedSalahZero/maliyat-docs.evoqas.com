@@ -4,23 +4,21 @@
 //
 //  Invites a company admin to enter the opening balances while the
 //  six months after the company was created last. The server decides
-//  who sees it (page.props.openingBalancePrompt.show); this shows it
-//  once per browser visit and, when "do not show again" is ticked,
-//  saves that on the server so it stays away on every device.
+//  who sees it (page.props.openingBalancePrompt.show). Closing it is
+//  saved on the server: it stays away for the rest of the day on every
+//  tab and device, or for good when "do not show again" is ticked.
+//  Only its buttons close it, so a stray click cannot hide it.
 // ══════════════════════════════════════════════════════════════════
 import { ref, computed } from 'vue';
 import { usePage, router } from '@inertiajs/vue3';
 import { useAppTranslations } from '@/composables/useAppTranslations';
 
 const page = usePage();
-// Per user: "Later" by one admin must not hide it from another who signs
-// in on the same tab.
-const SEEN_KEY = `maliyat:ob-prompt-seen:${page.props.auth?.user?.id ?? ''}`;
 const { t, locale } = useAppTranslations();
 
 const prompt = computed(() => page.props.openingBalancePrompt ?? { show: false, last_day: null });
 const dontShow = ref(false);
-const closed = ref(sessionStorage.getItem(SEEN_KEY) === '1');
+const closed = ref(false);
 
 const visible = computed(() => prompt.value.show && !closed.value && !route().current('app.opening-balance.*'));
 
@@ -38,12 +36,7 @@ const lastDay = computed(() => {
 // would cancel the first, so going to the page waits for the save.
 function close(then = null) {
     closed.value = true;
-    sessionStorage.setItem(SEEN_KEY, '1');
-    if (!dontShow.value) {
-        then?.();
-        return;
-    }
-    router.patch(route('app.preferences.opening-balance-prompt'), {}, {
+    router.patch(route('app.preferences.opening-balance-prompt'), { dont_show: dontShow.value }, {
         preserveState: true,
         preserveScroll: true,
         onFinish: () => then?.(),
@@ -57,7 +50,7 @@ function goToPage() {
 
 <template>
     <transition name="fade-in">
-        <div v-if="visible" class="modal-backdrop" @click.self="close()">
+        <div v-if="visible" class="modal-backdrop">
             <div class="modal-sheet ob-prompt slide-up" role="dialog" aria-modal="true" aria-labelledby="ob-prompt-title">
                 <div class="modal-sheet__handle"></div>
                 <h2 id="ob-prompt-title" class="ob-prompt__title">{{ t('ob_prompt_title') }}</h2>

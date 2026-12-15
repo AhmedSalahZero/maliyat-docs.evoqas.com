@@ -63,6 +63,7 @@ class User extends Authenticatable
         'password'                      => 'hashed',
         'theme'                         => 'string',
         'opening_balance_prompt_dismissed_at' => 'datetime',
+        'opening_balance_prompt_seen_on'      => 'date',
         'is_active'                     => 'boolean',
     ];
 

@@ -179,8 +179,9 @@ class OpeningBalanceService
         return $this->depreciation->withCompanyLock($companyId, fn () => $this->cash->run($companyId, function () use ($companyId, $data) {
             $header = OpeningBalance::query()->where('company_id', $companyId)->first();
 
+            // Saved meanwhile, for example from another tab still on the form.
             if ($header?->isPosted()) {
-                throw new \RuntimeException('Opening balance already posted for this company.');
+                $this->refuse('opening_date', __('errors.ob_already_posted'));
             }
 
             $date = $data['opening_date'];
@@ -633,11 +634,14 @@ class OpeningBalanceService
                 return;
             }
 
-            if ($retyped) {
-                $given = (float) $typed;
-            } elseif ($blank || $scheduleChanged) {
+            if ($blank) {
                 // Worked out from the purchase date, as on the first entry.
                 $given = null;
+            } elseif ($retyped || $scheduleChanged) {
+                // The form empties the field when the date or the useful
+                // life changes, so a figure sent with them was typed by the
+                // user, even if it equals the old one.
+                $given = (float) $typed;
             } else {
                 $oldCost = (float) $purchase->amount;
                 $given = $oldCost > 0 ? round($beforeApp * $amount / $oldCost, 2) : $beforeApp;
