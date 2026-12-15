@@ -3,13 +3,17 @@
 namespace App\Http\Controllers\App;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\App\SaveOpeningBalanceLineRequest;
 use App\Http\Requests\App\StoreOpeningBalanceRequest;
+use App\Http\Requests\App\UpdateOpeningCashBankRequest;
 use App\Models\Category;
+use App\Models\Company;
 use App\Models\Customer;
 use App\Models\Item;
+use App\Models\PaymentChannel;
 use App\Models\Vendor;
-use App\Services\CompanyLock;
 use App\Services\OpeningBalanceService;
+use App\Support\OpeningBalanceWindow;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -21,19 +25,20 @@ use Inertia\Response;
 //  One screen, one submission: cash/bank + any customers who owe
 //  money + any suppliers still owed money + starting inventory +
 //  already-owned equipment, all entered once and posted together
-//  by OpeningBalanceService. See that class's doc comment for how
-//  "posted" and "reset" work.
+//  by OpeningBalanceService. Once posted, a company admin corrects it
+//  line by line here, for six months from the day the company was
+//  created (OpeningBalanceWindow).
 // ══════════════════════════════════════════════════════════════════
 class OpeningBalanceController extends Controller
 {
     public function __construct(
         private readonly OpeningBalanceService $openingBalances,
-        private readonly CompanyLock $companyLock,
     ) {}
 
     public function index(): Response
     {
         $companyId = auth()->user()->company_id;
+        $company = Company::query()->findOrFail($companyId);
 
         // Self-heal for companies created before the default
         // equipment-category list existed — same as
@@ -46,12 +51,19 @@ class OpeningBalanceController extends Controller
             'vendors'    => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
             'items'      => Item::query()->orderBy('name')->get(['id', 'name', 'uom', 'qty_per_uom', 'base_unit_name']),
             'equipmentCategories' => Category::query()->equipmentKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
+            'paymentChannels' => PaymentChannel::query()->orderBy('name')->get(['id', 'name']),
             'canManage'  => auth()->user()->isCompanyAdmin(),
+            'windowOpen' => OpeningBalanceWindow::isOpen($company),
+            'lastDay'    => OpeningBalanceWindow::lastDay($company)->toDateString(),
         ]);
     }
 
     public function store(StoreOpeningBalanceRequest $request): RedirectResponse
     {
+        if ($closed = OpeningBalanceWindow::refusal(auth()->user())) {
+            return back()->with('error', $closed);
+        }
+
         $this->openingBalances->submit(auth()->user()->company_id, $request->validated());
 
         return redirect()
@@ -59,38 +71,69 @@ class OpeningBalanceController extends Controller
             ->with('success', 'Opening balance posted.');
     }
 
-    public function reset(): RedirectResponse
+    public function updateCashBank(UpdateOpeningCashBankRequest $request): RedirectResponse
+    {
+        if ($closed = OpeningBalanceWindow::refusal(auth()->user())) {
+            return back()->with('error', $closed);
+        }
+
+        $data = $request->validated();
+        $this->openingBalances->updateCashBank(
+            auth()->user()->company_id,
+            (float) ($data['cash_amount'] ?? 0),
+            (float) ($data['bank_amount'] ?? 0),
+        );
+
+        return back()->with('success', 'Opening balance updated.');
+    }
+
+    /** Add a line to a posted opening balance. */
+    public function storeLine(SaveOpeningBalanceLineRequest $request, string $kind): RedirectResponse
+    {
+        return $this->saveLine($request, $kind, null);
+    }
+
+    public function updateLine(SaveOpeningBalanceLineRequest $request, string $kind, int $id): RedirectResponse
+    {
+        return $this->saveLine($request, $kind, $id);
+    }
+
+    public function destroyLine(string $kind, int $id): RedirectResponse
     {
         abort_unless(auth()->user()->isCompanyAdmin(), 403);
 
-        // Real payments recorded later against an opening balance
-        // must be removed first — see resetPaymentProblem(). Opening
-        // stock that was already sold or used cannot simply vanish
-        // either — see resetStockProblem().
-        $companyId = auth()->user()->company_id;
-
-        // Checked under the company lock, so a payment or a sale saved at
-        // the same moment is counted (audit F8). The cash box is NOT
-        // checked: a reset is the first half of correcting the opening
-        // figures, and it is the only way to correct the opening cash, so
-        // it must stay possible after cash was spent (decision 2026-12-08).
-        $problem = $this->companyLock->run($companyId, function () use ($companyId) {
-            $problem = $this->openingBalances->resetPaymentProblem($companyId)
-                ?? $this->openingBalances->resetStockProblem($companyId);
-
-            if ($problem === null) {
-                $this->openingBalances->reset($companyId);
-            }
-
-            return $problem;
-        });
-
-        if ($problem !== null) {
-            return back()->with('error', $problem);
+        if ($closed = OpeningBalanceWindow::refusal(auth()->user())) {
+            return back()->with('error', $closed);
         }
 
-        return redirect()
-            ->route('app.opening-balance.index')
-            ->with('success', 'Opening balance cleared — you can enter it again.');
+        $companyId = auth()->user()->company_id;
+
+        match ($kind) {
+            'customers' => $this->openingBalances->deleteCustomer($companyId, $id),
+            'suppliers' => $this->openingBalances->deleteSupplier($companyId, $id),
+            'inventory' => $this->openingBalances->deleteInventoryLine($companyId, $id),
+            'equipment' => $this->openingBalances->deleteEquipment($companyId, $id),
+        };
+
+        return back()->with('success', 'Opening balance updated.');
+    }
+
+    private function saveLine(SaveOpeningBalanceLineRequest $request, string $kind, ?int $id): RedirectResponse
+    {
+        if ($closed = OpeningBalanceWindow::refusal(auth()->user())) {
+            return back()->with('error', $closed);
+        }
+
+        $companyId = auth()->user()->company_id;
+        $row = $request->validated();
+
+        match ($kind) {
+            'customers' => $this->openingBalances->saveCustomer($companyId, $id, $row),
+            'suppliers' => $this->openingBalances->saveSupplier($companyId, $id, $row),
+            'inventory' => $this->openingBalances->saveInventoryLine($companyId, $id, $row),
+            'equipment' => $this->openingBalances->saveEquipment($companyId, $id, $row),
+        };
+
+        return back()->with('success', 'Opening balance updated.');
     }
 }

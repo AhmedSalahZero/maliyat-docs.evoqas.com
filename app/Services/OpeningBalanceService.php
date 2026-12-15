@@ -15,7 +15,9 @@ use App\Models\Vendor;
 use App\Services\MovingAverageCostingService;
 use App\Services\StockTimeline;
 use App\Support\FinancialRules;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 // ══════════════════════════════════════════════════════════════════
 //  Maliyat Docs — OpeningBalanceService
@@ -25,14 +27,11 @@ use Illuminate\Support\Facades\DB;
 //    - data()   → what to show the wizard (posted or still draft).
 //    - submit() → validated input in, real records + journal
 //                 entries out, all in one transaction.
-//    - reset()  → undoes every opening-balance record for a company
-//                 exactly the way each screen already deletes its
-//                 own records (reverse the journal entry, delete
-//                 child rows, delete the row) — so the owner can
-//                 redo the whole thing from scratch if the first
-//                 attempt had mistakes, without a second, separate
-//                 "editing" system having to be built and kept in
-//                 sync with the real one.
+//    - save*()/delete*() → correct a posted opening balance one line
+//                 at a time, with everything that depends on it
+//                 worked out again in the same request. Only from the
+//                 Opening Balance screen: the other screens refuse to
+//                 edit or delete an opening document.
 //
 //  Every asset/liability line's OTHER side is Owner's Equity — see
 //  JournalService's "Opening balances" section for why. Cash/Bank/
@@ -56,6 +55,9 @@ class OpeningBalanceService
     public function __construct(
         private readonly JournalService $journal,
         private readonly MovingAverageCostingService $costing,
+        private readonly CashBalanceGuard $cash,
+        private readonly DepreciationService $depreciation,
+        private readonly SaleOverpaymentService $overpayments,
     ) {}
 
     /**
@@ -68,55 +70,88 @@ class OpeningBalanceService
      */
     public function data(int $companyId): array
     {
+        $firstActivity = $this->firstActivityDate($companyId);
+
+        // A company that already recorded sales or payments starts its
+        // opening balance on the first of those days, the latest date it
+        // may have (decision 2026-12-15).
         $header = OpeningBalance::query()->firstOrNew(
             ['company_id' => $companyId],
-            ['opening_date' => now()->toDateString(), 'status' => 'draft']
+            ['opening_date' => $firstActivity ?? now()->toDateString(), 'status' => 'draft']
         );
 
         if (! $header->isPosted()) {
-            return ['header' => $this->headerArray($header), 'lines' => null];
+            return ['header' => $this->headerArray($header), 'lines' => null, 'firstActivityDate' => $firstActivity];
         }
+
+        // `paid`: money already collected or paid on the line. The screen
+        // uses it to keep the customer or supplier fixed and to say why
+        // the line cannot be removed. `payments`: the same money one by
+        // one, so a wrong collection or payment can be corrected or
+        // removed in the line's Edit window (the lists no longer open
+        // opening documents).
+        $paymentRows = fn ($payments) => $payments->sortBy('id')->map(fn (Payment $payment) => [
+            'id' => $payment->id,
+            'date' => $payment->date->toDateString(),
+            'amount' => (float) $payment->amount,
+            'method' => $payment->method,
+            'payment_channel_id' => $payment->payment_channel_id,
+        ])->values();
 
         $customers = Sale::query()
             ->where('is_opening_balance', true)
-            ->with('customer:id,name')
+            ->with(['customer:id,name', 'payments'])
+            ->withSum('payments as paid', 'amount')
+            ->orderBy('id')
             ->get()
             ->map(fn (Sale $s) => [
                 'id' => $s->id, 'customer_id' => $s->customer_id,
                 'customer_name' => $s->customer?->name, 'amount' => (float) $s->amount,
+                'paid' => round((float) $s->paid, 2),
+                'payments' => $paymentRows($s->payments),
             ]);
 
         $suppliers = Expense::query()
             ->where('is_opening_balance', true)
-            ->with('vendor:id,name')
+            ->with(['vendor:id,name', 'payments'])
+            ->withSum('payments as paid', 'amount')
+            ->orderBy('id')
             ->get()
             ->map(fn (Expense $e) => [
                 'id' => $e->id, 'vendor_id' => $e->vendor_id,
                 'vendor_name' => $e->vendor?->name, 'amount' => (float) $e->amount,
+                'paid' => round((float) $e->paid, 2),
+                'payments' => $paymentRows($e->payments),
             ]);
 
         $inventory = InventoryPurchaseLine::query()
             ->whereHas('inventoryPurchase', fn ($q) => $q->where('is_opening_balance', true))
             ->with('item:id,name')
+            ->orderBy('id')
             ->get()
             ->map(fn (InventoryPurchaseLine $line) => [
                 'id' => $line->id, 'item_id' => $line->item_id,
                 'item_name' => $line->item?->name, 'qty' => (float) $line->qty,
+                'base_unit_name' => $line->base_unit_name,
                 'unit_price' => (float) $line->unit_price, 'line_total' => (float) $line->line_total,
             ]);
 
         $equipment = EquipmentPurchase::query()
             ->where('is_opening_balance', true)
-            ->with('category:id,name')
+            ->with('category:id,name,name_ar')
+            ->orderBy('id')
             ->get()
             ->map(fn (EquipmentPurchase $p) => [
                 'id' => $p->id, 'name' => $p->name, 'category_id' => $p->category_id,
-                'category_name' => $p->category?->name, 'amount' => (float) $p->amount,
+                'category_name' => $p->category?->name, 'category_name_ar' => $p->category?->name_ar,
+                'amount' => (float) $p->amount,
                 'date' => $p->date->toDateString(),
+                'accumulated_depreciation' => $this->beforeAppDepreciation($p),
             ]);
 
         return [
             'header' => $this->headerArray($header),
+            'firstActivityDate' => $firstActivity,
             'lines' => [
                 'customers' => $customers,
                 'suppliers' => $suppliers,
@@ -138,14 +173,24 @@ class OpeningBalanceService
      */
     public function submit(int $companyId, array $data): OpeningBalance
     {
-        $header = OpeningBalance::query()->where('company_id', $companyId)->first();
+        // Same locks as a correction: the depreciation lock outside, so the
+        // daily catch-up cannot run halfway, and the company row inside, so
+        // a sale saved by another request meanwhile is seen by the checks.
+        return $this->depreciation->withCompanyLock($companyId, fn () => $this->cash->run($companyId, function () use ($companyId, $data) {
+            $header = OpeningBalance::query()->where('company_id', $companyId)->first();
 
-        if ($header?->isPosted()) {
-            throw new \RuntimeException('Opening balance already posted for this company.');
-        }
+            if ($header?->isPosted()) {
+                throw new \RuntimeException('Opening balance already posted for this company.');
+            }
 
-        return DB::transaction(function () use ($companyId, $data) {
             $date = $data['opening_date'];
+            $firstActivity = $this->firstActivityDate($companyId);
+
+            if ($firstActivity !== null && $date > $firstActivity) {
+                $this->refuse('opening_date', __('errors.ob_date_after_first_activity', [
+                    'date' => StockTimeline::readableDate($firstActivity),
+                ]));
+            }
 
             $header = OpeningBalance::query()->updateOrCreate(
                 ['company_id' => $companyId],
@@ -255,200 +300,516 @@ class OpeningBalanceService
             }
 
             // ── Already-owned equipment & tools ───────────────────
-            $vendor = null;
-
             foreach ($data['equipment'] ?? [] as $row) {
                 if ((float) ($row['amount'] ?? 0) <= 0) {
                     continue;
                 }
 
-                $vendor ??= $this->systemVendor($companyId);
-                $category = Category::query()->findOrFail($row['category_id']);
+                $asset = $this->createOpeningEquipment($companyId, $row, $date);
 
-                $assetDate  = $row['date'] ?? $date;
-                $usefulLife = $category->default_useful_life_years
-                    ?? Category::DEFAULT_EQUIPMENT_USEFUL_LIFE_YEARS;
-
-                [$accumulated, $depreciatedThrough] = $this->openingDepreciation(
-                    (float) $row['amount'], (int) $usefulLife, $assetDate, $date,
-                    $row['accumulated_depreciation'] ?? null,
-                );
-
-                $purchase = EquipmentPurchase::create([
-                    'company_id' => $companyId, 'vendor_id' => $vendor->id,
-                    'category_id' => $category->id, 'name' => $row['name'],
-                    'qty' => 1, 'unit_price' => $row['amount'], 'amount' => $row['amount'],
-                    'date' => $assetDate,
-                    'useful_life_years' => $usefulLife,
-                    'accumulated_depreciation' => $accumulated,
-                    'last_depreciated_through' => $depreciatedThrough,
-                    'is_opening_balance' => true,
-                ]);
-
-                $this->journal->postOpeningBalanceEquipment($purchase);
+                // The daily catch-up may have run already today, before this
+                // asset existed: the months since the opening date are
+                // charged now, not tomorrow.
+                $this->depreciation->catchUpAsset($asset->fresh(), Carbon::today());
             }
 
             return $header;
-        });
+        }, 'cash_amount', 'errors.cash_not_enough_edit', suggestOpening: false));
     }
 
-    /**
-     * Undo every opening-balance record for a company (mirrors each
-     * model's own destroy() controller action exactly) and reopen
-     * the wizard as a fresh draft.
-     */
-    public function reset(int $companyId): void
+    // ══════════════════════════════════════════════════════════════
+    //  Correcting a posted opening balance, one line at a time
+    //  (request 2026-12-15; replaces "Clear and redo", which was
+    //  refused as soon as opening stock was sold or an opening
+    //  balance was collected).
+    //
+    //  Each correction runs under the cash guard: the company row is
+    //  locked first, every check below is made after that lock, and
+    //  the whole change is rolled back if it takes the cash box, the
+    //  bank or the wallet below zero on any day. Everything that
+    //  depends on the line is worked out again in the same request:
+    //  the moving-average cost of the item (and with it every sale,
+    //  return and production run that used it), customer credit, and
+    //  equipment depreciation.
+    // ══════════════════════════════════════════════════════════════
+
+    public function updateCashBank(int $companyId, float $cash, float $bank): void
     {
-        DB::transaction(function () use ($companyId) {
-            // One consolidated log entry for the whole wipe, rather
-            // than one per row — a reset is a single deliberate
-            // action ("start opening balance over"), not several
-            // unrelated deletes, so the audit trail should read that
-            // way too. Counts are taken before anything is touched.
-            $header = OpeningBalance::query()->where('company_id', $companyId)->first();
+        $this->cash->run($companyId, function () use ($companyId, $cash, $bank) {
+            $header = $this->postedHeader($companyId);
 
-            if ($header) {
-                \App\Support\DeletionLogger::log(
-                    $header,
-                    'Opening balance reset — cash '.number_format((float) $header->cash_amount, 2)
-                        .', bank '.number_format((float) $header->bank_amount, 2),
-                    [
-                        'sales_removed'               => Sale::query()->where('is_opening_balance', true)->count(),
-                        'expenses_removed'            => Expense::query()->where('is_opening_balance', true)->count(),
-                        'inventory_purchases_removed' => InventoryPurchase::query()->where('is_opening_balance', true)->count(),
-                        'equipment_purchases_removed' => EquipmentPurchase::query()->where('is_opening_balance', true)->count(),
-                        'payments_removed'            => Payment::query()->where('is_opening_balance', true)->count(),
-                    ]
-                );
-            }
+            foreach (['cash' => $cash, 'bank' => $bank] as $method => $amount) {
+                $amount = FinancialRules::money($amount);
 
-            Sale::query()->where('is_opening_balance', true)->get()->each(function (Sale $sale) {
-                $this->journal->reverseAllForPayable($sale);
-                $sale->payments()->delete();
-                $sale->lines()->delete();
-                $sale->delete();
-            });
+                $payments = Payment::query()
+                    ->where('is_opening_balance', true)
+                    ->whereNull('payable_type')
+                    ->where('method', $method)
+                    ->orderBy('id')
+                    ->get();
 
-            Expense::query()->where('is_opening_balance', true)->get()->each(function (Expense $expense) {
-                $this->journal->reverseAllForPayable($expense);
-                $expense->payments()->delete();
-                $expense->delete();
-            });
-
-            // Items whose opening stock is removed below, with the
-            // earliest date each one loses stock — their cost ledgers
-            // must be rebuilt from there once it is gone, exactly as
-            // InventoryPurchaseController::destroy() does. Without
-            // this the Inventory Statement kept showing the removed
-            // opening stock and its value.
-            $recalculateFrom = [];
-
-            InventoryPurchase::query()->where('is_opening_balance', true)->get()->each(function (InventoryPurchase $purchase) use (&$recalculateFrom) {
-                $date = $purchase->date->toDateString();
-
-                foreach ($purchase->lines()->pluck('item_id')->filter()->unique() as $itemId) {
-                    $recalculateFrom[(int) $itemId] = min($recalculateFrom[(int) $itemId] ?? $date, $date);
+                if ($payments->count() === 1 && FinancialRules::amountsEqual((float) $payments->first()->amount, $amount)) {
+                    continue;
                 }
 
-                $this->journal->reverseAllForPayable($purchase);
-                $purchase->payments()->delete();
-                $purchase->lines()->delete();
-                $purchase->delete();
-            });
+                foreach ($payments as $payment) {
+                    $this->journal->reverseEntriesFor($payment);
+                    $payment->delete();
+                }
 
-            foreach ($recalculateFrom as $itemId => $fromDate) {
-                $this->costing->onItemMovementChanged($companyId, (int) $itemId, $fromDate);
+                if ($amount <= 0) {
+                    continue;
+                }
+
+                $payment = Payment::create([
+                    'company_id' => $companyId,
+                    'date' => $header->opening_date->toDateString(), 'amount' => $amount, 'method' => $method,
+                    'direction' => 'in', 'note' => 'Opening balance',
+                    'is_opening_balance' => true,
+                ]);
+
+                $this->journal->postOpeningBalanceCash($payment);
             }
 
-            EquipmentPurchase::query()->where('is_opening_balance', true)->get()->each(function (EquipmentPurchase $purchase) {
-                $this->journal->reverseAllForPayable($purchase);
-                $purchase->payments()->delete();
-                $purchase->delete();
-            });
+            $header->update(['cash_amount' => FinancialRules::money($cash), 'bank_amount' => FinancialRules::money($bank)]);
+        }, ['cash' => 'cash_amount', 'bank' => 'bank_amount'], 'errors.cash_not_enough_edit', suggestOpening: false);
+    }
 
-            Payment::query()->where('is_opening_balance', true)->get()->each(function (Payment $payment) {
-                $this->journal->reverseEntriesFor($payment);
-                $payment->delete();
-            });
+    /** @param array{customer_id:int, amount:float} $row */
+    public function saveCustomer(int $companyId, ?int $saleId, array $row): void
+    {
+        $this->cash->run($companyId, function () use ($companyId, $saleId, $row) {
+            $header = $this->postedHeader($companyId);
 
-            OpeningBalance::query()->where('company_id', $companyId)->update([
-                'status' => 'draft', 'posted_at' => null, 'posted_by' => null,
+            if ($saleId === null) {
+                $sale = Sale::create([
+                    'company_id' => $companyId, 'customer_id' => $row['customer_id'],
+                    'date' => $header->opening_date->toDateString(), 'subtotal' => $row['amount'], 'vat_rate' => 0,
+                    'vat_amount' => 0, 'amount' => $row['amount'],
+                    'is_opening_balance' => true,
+                ]);
+
+                $this->journal->postOpeningBalanceReceivable($sale);
+
+                return;
+            }
+
+            $sale = Sale::query()->where('is_opening_balance', true)->lockForUpdate()->findOrFail($saleId);
+
+            // The collections recorded on this balance belong to this
+            // customer: moving the balance to someone else would move
+            // their payments with it.
+            if ((int) $sale->customer_id !== (int) $row['customer_id'] && $sale->payments()->exists()) {
+                $this->refuse('customer_id', __('errors.ob_line_has_payments_party'));
+            }
+
+            $this->journal->reverseEntriesFor($sale);
+
+            $sale->update([
+                'customer_id' => $row['customer_id'],
+                'subtotal' => $row['amount'], 'vat_rate' => 0, 'vat_amount' => 0,
+                'withholding_amount' => 0, 'amount' => $row['amount'],
             ]);
-        });
+
+            $this->journal->postOpeningBalanceReceivable($sale->fresh());
+
+            // Collected more than the corrected balance: the extra becomes
+            // the customer's credit (the Cash Customer gets it back).
+            $this->overpayments->settle($sale->fresh());
+        }, 'amount', 'errors.cash_not_enough_edit', suggestOpening: false);
+    }
+
+    public function deleteCustomer(int $companyId, int $saleId): void
+    {
+        $this->cash->run($companyId, function () use ($companyId, $saleId) {
+            $this->postedHeader($companyId);
+            $sale = Sale::query()->where('is_opening_balance', true)->lockForUpdate()->findOrFail($saleId);
+
+            if ($sale->payments()->exists()) {
+                $this->refuse('amount', __('errors.ob_line_has_payments'));
+            }
+
+            \App\Support\DeletionLogger::log($sale, 'Opening balance — customer '.($sale->customer?->name ?? '').' — '.number_format((float) $sale->amount, 2));
+
+            $this->journal->reverseEntriesFor($sale);
+            $sale->lines()->delete();
+            $sale->delete();
+        }, 'amount', 'errors.cash_not_enough_delete', suggestOpening: false);
+    }
+
+    /** @param array{vendor_id:int, amount:float} $row */
+    public function saveSupplier(int $companyId, ?int $expenseId, array $row): void
+    {
+        $this->cash->run($companyId, function () use ($companyId, $expenseId, $row) {
+            $header = $this->postedHeader($companyId);
+
+            if ($expenseId === null) {
+                $expense = Expense::create([
+                    'company_id' => $companyId, 'vendor_id' => $row['vendor_id'],
+                    'category_id' => $this->systemExpenseCategory($companyId)->id,
+                    'date' => $header->opening_date->toDateString(),
+                    'amount' => $row['amount'], 'is_opening_balance' => true,
+                ]);
+
+                $this->journal->postOpeningBalancePayable($expense);
+
+                return;
+            }
+
+            $expense = Expense::query()->where('is_opening_balance', true)->lockForUpdate()->findOrFail($expenseId);
+            $paid = round((float) $expense->payments()->sum('amount'), 2);
+
+            if ((int) $expense->vendor_id !== (int) $row['vendor_id'] && $paid > 0) {
+                $this->refuse('vendor_id', __('errors.ob_line_has_payments_party'));
+            }
+
+            // The app has no supplier credit yet, so a supplier cannot
+            // end up paid more than they were owed.
+            if (! FinancialRules::amountAtLeast((float) $row['amount'], $paid)) {
+                $this->refuse('amount', __('errors.ob_supplier_below_paid', ['paid' => number_format($paid, 2)]));
+            }
+
+            $this->journal->reverseEntriesFor($expense);
+            $expense->update(['vendor_id' => $row['vendor_id'], 'amount' => $row['amount']]);
+            $this->journal->postOpeningBalancePayable($expense->fresh());
+        }, 'amount', 'errors.cash_not_enough_edit', suggestOpening: false);
+    }
+
+    public function deleteSupplier(int $companyId, int $expenseId): void
+    {
+        $this->cash->run($companyId, function () use ($companyId, $expenseId) {
+            $this->postedHeader($companyId);
+            $expense = Expense::query()->where('is_opening_balance', true)->lockForUpdate()->findOrFail($expenseId);
+
+            if ($expense->payments()->exists()) {
+                $this->refuse('amount', __('errors.ob_line_has_payments'));
+            }
+
+            \App\Support\DeletionLogger::log($expense, 'Opening balance — supplier '.($expense->vendor?->name ?? '').' — '.number_format((float) $expense->amount, 2));
+
+            $this->journal->reverseEntriesFor($expense);
+            $expense->installments()->delete();
+            $expense->delete();
+        }, 'amount', 'errors.cash_not_enough_delete', suggestOpening: false);
     }
 
     /**
-     * Why a reset must be refused because real money has already
-     * moved against an opening balance, or null if it is safe.
+     * Add or correct one line of opening stock. All opening stock lives
+     * on one document, so its total and its entry are worked out again,
+     * and the item's cost is recalculated from the opening date: every
+     * sale, return and production run of it is priced again.
      *
-     * Reset used to delete every payment on the opening documents —
-     * including real collections from customers and real payments to
-     * suppliers recorded weeks later — while the screen promised it
-     * "does not affect any other sales, expenses, or records" (audit
-     * finding 4.1). Cash and bank then no longer matched the real
-     * bank. Now those payments must be removed deliberately first,
-     * one by one from the Payments screen, where each removal is
-     * logged; only then can the opening balance be cleared.
+     * @param  array{item_id:int, qty:float, unit_price:float}  $row
      */
-    public function resetPaymentProblem(int $companyId): ?string
+    public function saveInventoryLine(int $companyId, ?int $lineId, array $row): void
     {
-        $payables = [
-            Sale::class, Expense::class, InventoryPurchase::class, EquipmentPurchase::class,
+        $this->cash->run($companyId, function () use ($companyId, $lineId, $row) {
+            $header = $this->postedHeader($companyId);
+            $item = Item::query()->findOrFail($row['item_id']);
+
+            if ($lineId === null) {
+                $line = null;
+                $purchase = InventoryPurchase::query()->where('is_opening_balance', true)->lockForUpdate()->first()
+                    ?? InventoryPurchase::create([
+                        'company_id' => $companyId, 'vendor_id' => $this->systemVendor($companyId)->id,
+                        'date' => $header->opening_date->toDateString(),
+                        'subtotal' => 0, 'vat_rate' => 0, 'vat_amount' => 0, 'amount' => 0,
+                        'is_opening_balance' => true,
+                    ]);
+            } else {
+                $line = $this->openingStockLine($lineId);
+                $purchase = InventoryPurchase::query()->lockForUpdate()->findOrFail($line->inventory_purchase_id);
+            }
+
+            $date = $purchase->date->toDateString();
+
+            // Stock already sold or used cannot be taken away.
+            $changes = [];
+            if ($line) {
+                $changes[(int) $line->item_id][] = [$date, -$this->baseQty($line)];
+            }
+            $changes[(int) $item->id][] = [$date, (float) $row['qty']];
+
+            if ($problem = app(StockTimeline::class)->removalProblem($changes)) {
+                $this->refuse('qty', $problem);
+            }
+
+            // Counted in the base unit (audit F2), as the wizard does.
+            $attributes = [
+                'item_id' => $item->id, 'qty' => $row['qty'],
+                'uom' => $item->base_unit_name ?? 'unit', 'qty_per_uom' => 1,
+                'base_unit_name' => $item->base_unit_name ?? 'unit',
+                'unit_price' => $row['unit_price'],
+                'line_total' => FinancialRules::money($row['qty'] * $row['unit_price']),
+            ];
+
+            $oldItemId = $line?->item_id;
+            $line ? $line->update($attributes) : $purchase->lines()->create($attributes);
+
+            $this->repostOpeningStock($purchase, array_filter([(int) $oldItemId, (int) $item->id]));
+        }, 'qty', 'errors.cash_not_enough_edit', suggestOpening: false);
+    }
+
+    public function deleteInventoryLine(int $companyId, int $lineId): void
+    {
+        $this->cash->run($companyId, function () use ($companyId, $lineId) {
+            $this->postedHeader($companyId);
+            $line = $this->openingStockLine($lineId);
+            $purchase = InventoryPurchase::query()->lockForUpdate()->findOrFail($line->inventory_purchase_id);
+
+            $problem = app(StockTimeline::class)->removalProblem([
+                (int) $line->item_id => [[$purchase->date->toDateString(), -$this->baseQty($line)]],
+            ]);
+
+            if ($problem) {
+                $this->refuse('qty', $problem);
+            }
+
+            \App\Support\DeletionLogger::log($purchase, 'Opening balance — stock '.($line->item?->name ?? '').' x '.$line->qty.' — '.number_format((float) $line->line_total, 2));
+
+            $itemId = (int) $line->item_id;
+            $line->delete();
+
+            $this->repostOpeningStock($purchase, [$itemId]);
+        }, 'qty', 'errors.cash_not_enough_delete', suggestOpening: false);
+    }
+
+    /**
+     * Add or correct one piece of already-owned equipment.
+     *
+     * "Depreciation before the app" is shown filled in with what the
+     * asset carries now. A figure the user changed is taken as typed. Left
+     * as it was while the cost changed, it is scaled by new cost / old
+     * cost (12,000 on a 30,000 van becomes 14,400 at 36,000; decision
+     * 2026-12-08).
+     *
+     * @param  array{name:string, category_id:int, amount:float, date:?string, accumulated_depreciation:mixed}  $row
+     */
+    public function saveEquipment(int $companyId, ?int $purchaseId, array $row): void
+    {
+        // The depreciation lock goes around the transaction, so it is
+        // released only after the commit: the daily catch-up of another
+        // request cannot read the old figures in between.
+        $this->depreciation->withCompanyLock($companyId, fn () => $this->cash->run($companyId, function () use ($companyId, $purchaseId, $row) {
+            $header = $this->postedHeader($companyId);
+            $openingDate = $header->opening_date->toDateString();
+
+            if ($purchaseId === null) {
+                $purchase = $this->createOpeningEquipment($companyId, $row, $openingDate);
+                $this->depreciation->catchUpAsset($purchase->fresh(), Carbon::today());
+
+                return;
+            }
+
+            $purchase = EquipmentPurchase::query()->where('is_opening_balance', true)->lockForUpdate()->findOrFail($purchaseId);
+            $category = Category::query()->findOrFail($row['category_id']);
+            $usefulLife = (int) ($category->default_useful_life_years ?? Category::DEFAULT_EQUIPMENT_USEFUL_LIFE_YEARS);
+            $amount = FinancialRules::money($row['amount']);
+            $date = $row['date'] ?? $openingDate;
+
+            $beforeApp = $this->beforeAppDepreciation($purchase);
+            $typed = $row['accumulated_depreciation'] ?? null;
+            $blank = $typed === null || $typed === '';
+            $retyped = ! $blank && ! FinancialRules::amountsEqual((float) $typed, $beforeApp);
+            // A new purchase date or useful life changes how much was
+            // used up before the app, so the old figure no longer holds.
+            $scheduleChanged = $date !== $purchase->date->toDateString()
+                || $usefulLife !== (int) $purchase->useful_life_years;
+
+            $attributes = [
+                'category_id' => $category->id, 'name' => $row['name'],
+                'qty' => 1, 'unit_price' => $amount, 'amount' => $amount,
+                'date' => $date, 'useful_life_years' => $usefulLife,
+            ];
+
+            $figuresChanged = $retyped || $blank
+                || ! FinancialRules::amountsEqual($amount, (float) $purchase->amount)
+                || $date !== $purchase->date->toDateString()
+                || $usefulLife !== (int) $purchase->useful_life_years;
+
+            if (! $figuresChanged) {
+                $purchase->update($attributes);
+
+                return;
+            }
+
+            if ($retyped) {
+                $given = (float) $typed;
+            } elseif ($blank || $scheduleChanged) {
+                // Worked out from the purchase date, as on the first entry.
+                $given = null;
+            } else {
+                $oldCost = (float) $purchase->amount;
+                $given = $oldCost > 0 ? round($beforeApp * $amount / $oldCost, 2) : $beforeApp;
+            }
+
+            [$accumulated, $depreciatedThrough] = $this->openingDepreciation($amount, $usefulLife, $date, $openingDate, $given);
+
+            // Reverses the opening entry and every month the app posted.
+            $this->journal->reverseEntriesFor($purchase);
+
+            $purchase->update($attributes + [
+                'accumulated_depreciation' => $accumulated,
+                'last_depreciated_through' => $depreciatedThrough,
+            ]);
+
+            $fresh = $purchase->fresh();
+            $this->journal->postOpeningBalanceEquipment($fresh);
+            $this->depreciation->catchUpAsset($fresh, Carbon::today());
+        }, 'amount', 'errors.cash_not_enough_edit', suggestOpening: false));
+    }
+
+    public function deleteEquipment(int $companyId, int $purchaseId): void
+    {
+        $this->depreciation->withCompanyLock($companyId, fn () => $this->cash->run($companyId, function () use ($companyId, $purchaseId) {
+            $this->postedHeader($companyId);
+            $purchase = EquipmentPurchase::query()->where('is_opening_balance', true)->lockForUpdate()->findOrFail($purchaseId);
+
+            \App\Support\DeletionLogger::log($purchase, 'Opening balance — equipment '.$purchase->name.' — '.number_format((float) $purchase->amount, 2));
+
+            $this->journal->reverseAllForPayable($purchase);
+            $purchase->payments()->delete();
+            $purchase->installments()->delete();
+            $purchase->delete();
+        }, 'amount', 'errors.cash_not_enough_delete', suggestOpening: false));
+    }
+
+    /**
+     * The first day anything was recorded in the company, other than the
+     * opening balance itself, or null when nothing was. The opening
+     * balance must be dated on or before it (decision 2026-12-15):
+     * opening stock dated after a sale left that sale with no cost.
+     */
+    public function firstActivityDate(int $companyId): ?string
+    {
+        $dates = [
+            Sale::query()->where('is_opening_balance', false)->min('date'),
+            Expense::query()->where('is_opening_balance', false)->booked()->min('date'),
+            InventoryPurchase::query()->where('is_opening_balance', false)->min('date'),
+            EquipmentPurchase::query()->where('is_opening_balance', false)->min('date'),
+            Payment::query()->where('is_opening_balance', false)->min('date'),
+            DB::table('production_orders')->where('company_id', $companyId)->min('date'),
+            DB::table('owner_transactions')->where('company_id', $companyId)->min('date'),
         ];
 
-        $payments = Payment::query()
-            ->where('company_id', $companyId)
-            ->where('is_opening_balance', false)
-            ->where(function ($q) use ($payables, $companyId) {
-                foreach ($payables as $model) {
-                    $q->orWhere(fn ($q2) => $q2
-                        ->where('payable_type', $model)
-                        ->whereIn('payable_id', $model::query()
-                            ->where('company_id', $companyId)
-                            ->where('is_opening_balance', true)
-                            ->select('id')));
-                }
-            })
-            ->orderBy('date')
-            ->get();
+        $dates = array_filter($dates);
 
-        if ($payments->isEmpty()) {
-            return null;
+        return $dates === [] ? null : Carbon::parse(min($dates))->toDateString();
+    }
+
+    private function postedHeader(int $companyId): OpeningBalance
+    {
+        $header = OpeningBalance::query()->where('company_id', $companyId)->first();
+
+        if (! $header?->isPosted()) {
+            $this->refuse('amount', __('errors.ob_not_posted'));
         }
 
-        $first = $payments->first();
+        return $header;
+    }
 
-        return __('errors.ob_reset_has_payments', [
-            'count'  => $payments->count(),
-            'amount' => number_format((float) $first->amount, 2),
-            'date'   => StockTimeline::readableDate($first->date->toDateString()),
-        ]);
+    /** A line of the company's opening stock; the line itself has no company_id. */
+    private function openingStockLine(int $lineId): InventoryPurchaseLine
+    {
+        return InventoryPurchaseLine::query()
+            ->whereKey($lineId)
+            ->whereHas('inventoryPurchase', fn ($q) => $q->where('is_opening_balance', true))
+            ->lockForUpdate()
+            ->firstOrFail();
+    }
+
+    private function baseQty(InventoryPurchaseLine $line): float
+    {
+        return (float) $line->qty * ((float) $line->qty_per_uom ?: 1);
     }
 
     /**
-     * Why a reset must be refused because of stock, or null if it is
-     * safe: removing opening stock that has already been sold or used
-     * in production would leave those sales with nothing to take a
-     * cost from (see App\Services\StockTimeline).
+     * New total and entry for the opening stock document, or remove it
+     * once its last line is gone; then the cost of every item touched,
+     * from the document's date.
+     *
+     * @param  list<int>  $itemIds
      */
-    public function resetStockProblem(int $companyId): ?string
+    private function repostOpeningStock(InventoryPurchase $purchase, array $itemIds): void
     {
-        $changesByItem = [];
+        $companyId = (int) $purchase->company_id;
+        $date = $purchase->date->toDateString();
 
-        InventoryPurchase::query()
-            ->where('company_id', $companyId)
-            ->where('is_opening_balance', true)
-            ->with('lines')
-            ->get()
-            ->each(function (InventoryPurchase $purchase) use (&$changesByItem) {
-                $date = $purchase->date->toDateString();
+        $this->journal->reverseEntriesFor($purchase);
 
-                foreach ($purchase->lines as $line) {
-                    $changesByItem[(int) $line->item_id][] = [$date, -((float) $line->qty * ((float) $line->qty_per_uom ?: 1))];
-                }
-            });
+        if ($purchase->lines()->doesntExist()) {
+            $purchase->delete();
+        } else {
+            $total = round((float) $purchase->lines()->sum('line_total'), 2);
+            $purchase->update(['subtotal' => $total, 'amount' => $total]);
+            $this->journal->postOpeningBalanceInventory($purchase->fresh());
+        }
 
-        return app(StockTimeline::class)->removalProblem($changesByItem);
+        foreach (array_unique($itemIds) as $itemId) {
+            $this->costing->onItemMovementChanged($companyId, (int) $itemId, $date);
+        }
+    }
+
+    /**
+     * Depreciation the asset had taken before the company started using
+     * the app: the stored total minus the months the app has posted.
+     */
+    public function beforeAppDepreciation(EquipmentPurchase $purchase): float
+    {
+        $postedByApp = (float) DB::table('journal_lines')
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->where('journal_entries.source_type', EquipmentPurchase::class)
+            ->where('journal_entries.source_id', $purchase->id)
+            ->where('accounts.code', \App\Models\Account::DEPRECIATION_EXPENSE)
+            ->selectRaw('COALESCE(SUM(journal_lines.debit) - SUM(journal_lines.credit), 0) as net')
+            ->value('net');
+
+        return max(0.0, round((float) $purchase->accumulated_depreciation - $postedByApp, 2));
+    }
+
+    /** @param array{name:string, category_id:int, amount:float, date:?string, accumulated_depreciation:mixed} $row */
+    private function createOpeningEquipment(int $companyId, array $row, string $openingDate): EquipmentPurchase
+    {
+        $vendor = $this->systemVendor($companyId);
+        $category = Category::query()->findOrFail($row['category_id']);
+
+        $assetDate  = $row['date'] ?? $openingDate;
+        $usefulLife = $category->default_useful_life_years
+            ?? Category::DEFAULT_EQUIPMENT_USEFUL_LIFE_YEARS;
+
+        [$accumulated, $depreciatedThrough] = $this->openingDepreciation(
+            (float) $row['amount'], (int) $usefulLife, $assetDate, $openingDate,
+            $row['accumulated_depreciation'] ?? null,
+        );
+
+        $purchase = EquipmentPurchase::create([
+            'company_id' => $companyId, 'vendor_id' => $vendor->id,
+            'category_id' => $category->id, 'name' => $row['name'],
+            'qty' => 1, 'unit_price' => $row['amount'], 'amount' => $row['amount'],
+            'date' => $assetDate,
+            'useful_life_years' => $usefulLife,
+            'accumulated_depreciation' => $accumulated,
+            'last_depreciated_through' => $depreciatedThrough,
+            'is_opening_balance' => true,
+        ]);
+
+        $this->journal->postOpeningBalanceEquipment($purchase);
+
+        return $purchase;
+    }
+
+    /**
+     * Refuse the change. Shown as the page message too, as the cash
+     * guard does, so a refused Delete (which has no form) is seen.
+     *
+     * @throws ValidationException
+     */
+    private function refuse(string $field, string $message): never
+    {
+        session()->flash('error', $message);
+
+        throw ValidationException::withMessages([$field => $message]);
     }
 
     /**

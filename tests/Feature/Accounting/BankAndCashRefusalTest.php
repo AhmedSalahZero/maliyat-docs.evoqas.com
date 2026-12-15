@@ -27,11 +27,11 @@ class BankAndCashRefusalTest extends TestCase
 
     private const CASH_WAYS = 'To add money to the cash box, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.';
 
-    private const CASH_WAYS_OPENING = 'To add money to the cash box, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter the opening cash in Settings > Opening Balance.';
+    private const CASH_WAYS_OPENING = 'To add money to the cash box, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.';
 
     private const BANK_WAYS = 'To add money to the bank, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay or Visa. Or move money in from the cash box or the wallet in Internal money transfer.';
 
-    private const BANK_WAYS_OPENING = 'To add money to the bank, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay or Visa. Or move money in from the cash box or the wallet in Internal money transfer, or enter the opening bank balance in Settings > Opening Balance.';
+    private const BANK_WAYS_OPENING = 'To add money to the bank, dated %s or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), paid by Bank, InstaPay or Visa. Or move money in from the cash box or the wallet in Internal money transfer, or enter or correct the opening bank balance in Settings > Opening Balance.';
 
     protected function setUp(): void
     {
@@ -130,7 +130,7 @@ class BankAndCashRefusalTest extends TestCase
         $this->patch("/app/payments/{$payment->id}", ['date' => '2026-11-15', 'amount' => 10000, 'method' => 'bank']);
 
         $this->assertSame(
-            'This cannot be saved because the bank would be below zero on 2026-11-15. '.sprintf(self::BANK_WAYS, '2026-11-15'),
+            'This cannot be saved because the bank would be below zero on 2026-11-15. '.sprintf(self::BANK_WAYS_OPENING, '2026-11-15'),
             session('error'),
         );
         $this->assertMoney(40000.00, $this->gl('1000'));
@@ -149,7 +149,7 @@ class BankAndCashRefusalTest extends TestCase
         $this->patch("/app/payments/{$receipt->id}", ['date' => '2026-11-05', 'amount' => 5000, 'method' => 'cash']);
 
         $this->assertSame(
-            'This cannot be saved because the bank would be below zero on 2026-11-06. '.sprintf(self::BANK_WAYS, '2026-11-06'),
+            'This cannot be saved because the bank would be below zero on 2026-11-06. '.sprintf(self::BANK_WAYS_OPENING, '2026-11-06'),
             session('error'),
         );
         $this->assertMoney(0.00, $this->gl('1010'));
@@ -168,7 +168,7 @@ class BankAndCashRefusalTest extends TestCase
         $this->delete("/app/sales/{$sale->id}");
 
         $this->assertSame(
-            'This cannot be deleted because the cash box would be below zero on 2026-11-06. '.sprintf(self::CASH_WAYS, '2026-11-06'),
+            'This cannot be deleted because the cash box would be below zero on 2026-11-06. '.sprintf(self::CASH_WAYS_OPENING, '2026-11-06'),
             session('error'),
         );
         $this->assertNotNull($sale->fresh());
@@ -197,22 +197,36 @@ class BankAndCashRefusalTest extends TestCase
     }
 
     /**
-     * Once posted, the opening balance page is read-only (only "Clear and
-     * redo"), so it is not offered, even for an account entered as zero.
+     * A posted opening balance can be corrected for six months after the
+     * company was created (decision 2026-12-15), so it is still offered.
      */
-    public function test_opening_balance_is_not_offered_once_posted(): void
+    public function test_a_posted_opening_balance_is_offered_while_it_can_be_corrected(): void
     {
         $this->openWith(1000, 0);
 
         $this->post('/app/expenses', $this->rent(1500, '2026-11-10', 'cash'));
         $this->assertSame(
-            'There is not enough money in the cash box: it would be below zero on 2026-11-10. The most you can pay from the cash box on that date is 1,000.00. '.sprintf(self::CASH_WAYS, '2026-11-10'),
+            'There is not enough money in the cash box: it would be below zero on 2026-11-10. The most you can pay from the cash box on that date is 1,000.00. '.sprintf(self::CASH_WAYS_OPENING, '2026-11-10'),
+            session('error'),
+        );
+    }
+
+    /** Six months after the company was created the opening balance is closed, so it is not offered. */
+    public function test_opening_balance_is_not_offered_after_six_months(): void
+    {
+        $this->openWith(1000, 0);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2027-06-08 10:00:00'));
+        $this->company->forceFill(['depreciation_checked_on' => '2027-06-08'])->save();
+
+        $this->post('/app/expenses', $this->rent(1500, '2027-06-07', 'cash'));
+        $this->assertSame(
+            'There is not enough money in the cash box: it would be below zero on 2027-06-07. The most you can pay from the cash box on that date is 1,000.00. '.sprintf(self::CASH_WAYS, '2027-06-07'),
             session('error'),
         );
 
-        $this->post('/app/expenses', $this->rent(1500, '2026-11-11', 'bank'));
+        $this->post('/app/expenses', $this->rent(1500, '2027-06-07', 'bank'));
         $this->assertSame(
-            'Nothing can be paid from the bank on 2026-11-11, because its balance is zero or below on that day or later. '.sprintf(self::BANK_WAYS, '2026-11-11'),
+            'Nothing can be paid from the bank on 2027-06-07, because its balance is zero or below on that day or later. '.sprintf(self::BANK_WAYS, '2027-06-07'),
             session('error'),
         );
     }
@@ -253,7 +267,7 @@ class BankAndCashRefusalTest extends TestCase
         $this->post('/app/expenses', $this->rent(800, '2026-11-10', 'bank'));
 
         $this->assertSame(
-            'There is not enough money in the bank: it would be below zero on 2026-11-10. The most you can pay from the bank on that date is 500.00. '.sprintf(self::BANK_WAYS, '2026-11-10'),
+            'There is not enough money in the bank: it would be below zero on 2026-11-10. The most you can pay from the bank on that date is 500.00. '.sprintf(self::BANK_WAYS_OPENING, '2026-11-10'),
             session('error'),
         );
     }
@@ -284,7 +298,7 @@ class BankAndCashRefusalTest extends TestCase
 
         $this->assertSame(
             'لا يمكن الصرف من البنك بتاريخ 2026-12-01 لأن رصيده صفر أو بالسالب في هذا اليوم أو بعده. '
-            .'لإضافة رصيد للبنك بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، واختر تحويل بنكي أو إنستاباي أو فيزا. أو حول إليه من الخزينة أو المحفظة في «تحويل داخلي للنقدية»، أو أدخل رصيد البنك في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
+            .'لإضافة رصيد للبنك بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، واختر تحويل بنكي أو إنستاباي أو فيزا. أو حول إليه من الخزينة أو المحفظة في «تحويل داخلي للنقدية»، أو أدخل أو عدل رصيد البنك في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
             session('error'),
         );
     }
@@ -297,7 +311,7 @@ class BankAndCashRefusalTest extends TestCase
 
         $this->assertSame(
             'لا يمكن الصرف من الخزينة بتاريخ 2026-12-01 لأن رصيدها صفر أو بالسالب في هذا اليوم أو بعده. '
-            .'لإضافة رصيد للخزينة بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، أو حول إليها من البنك أو المحفظة في «تحويل داخلي للنقدية»، أو أدخل رصيد الخزينة في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
+            .'لإضافة رصيد للخزينة بتاريخ 2026-12-01 أو قبله: سجل تحصيلا من عميل في «تحصيل / دفع»، أو تمويلا من الشركاء (ضخ رأس مال) في «معاملات الملاك» (إيداع / سحب مالك)، أو حول إليها من البنك أو المحفظة في «تحويل داخلي للنقدية»، أو أدخل أو عدل رصيد الخزينة في أول المدة من «الإعدادات > الرصيد الافتتاحي».',
             session('error'),
         );
     }

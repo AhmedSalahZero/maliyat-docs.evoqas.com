@@ -105,6 +105,18 @@ class StoreOpeningBalanceRequest extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            // The opening balance cannot start after the first thing
+            // recorded in the app (decision 2026-12-15): opening stock
+            // dated after a sale left that sale with no cost.
+            $firstActivity = app(\App\Services\OpeningBalanceService::class)->firstActivityDate((int) $this->user()->company_id);
+            $openingDate = \App\Services\StockTimeline::normalizeDate($this->input('opening_date'));
+
+            if ($firstActivity !== null && $openingDate !== '' && $openingDate > $firstActivity) {
+                $validator->errors()->add('opening_date', __('errors.ob_date_after_first_activity', [
+                    'date' => \App\Services\StockTimeline::readableDate($firstActivity),
+                ]));
+            }
+
             foreach ((array) $this->input('equipment', []) as $index => $row) {
                 $accumulated = $row['accumulated_depreciation'] ?? null;
 

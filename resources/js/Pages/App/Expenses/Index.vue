@@ -589,8 +589,12 @@ function freqLabel(freq) {
                     </div>
                     <div>
                         <span class="amt">{{ currency }} {{ money(expense.amount) }}</span>
-                        <button type="button" class="btn btn-ghost btn-sm" @click="startEdit(expense)">{{ t('editBtn') }}</button>
-                        <button v-if="canDelete" type="button" class="btn btn-ghost btn-sm" style="color: var(--color-danger);" @click="confirmDelete(expense)">{{ t('deleteBtn') }}</button>
+                        <!-- An opening balance line is corrected on Settings > Opening Balance only. -->
+                        <template v-if="!expense.is_opening_balance">
+                            <button type="button" class="btn btn-ghost btn-sm" @click="startEdit(expense)">{{ t('editBtn') }}</button>
+                            <button v-if="canDelete" type="button" class="btn btn-ghost btn-sm" style="color: var(--color-danger);" @click="confirmDelete(expense)">{{ t('deleteBtn') }}</button>
+                        </template>
+                        <Link v-else :href="route('app.opening-balance.index')" class="btn btn-ghost btn-sm">{{ t('ob_edit_in_settings') }}</Link>
                     </div>
                 </div>
             </div>

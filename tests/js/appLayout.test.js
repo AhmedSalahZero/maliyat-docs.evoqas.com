@@ -8,7 +8,8 @@
 // ══════════════════════════════════════════════════════════════════
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { setPage, freshPinia, route as baseRoute } from './_pageHelpers.js'
+import { setPage, freshPinia, route as baseRoute, inertiaMock } from './_pageHelpers.js'
+const { router } = inertiaMock
 import { useAuthStore } from '@/stores/useAuthStore.js'
 
 vi.mock('@inertiajs/vue3', async () => (await import('./_pageHelpers.js')).inertiaMock)
@@ -248,5 +249,92 @@ describe('pop-up messages', () => {
         w.unmount()
         window.dispatchEvent(new CustomEvent('maliyat:toast', { detail: { message: 'late' } }))
         expect(document.body.textContent).not.toContain('late')
+    })
+})
+
+describe('questions and tutorials buttons', () => {
+    test('the questions button has its name on it: full on wide screens, short on phones', async () => {
+        const w = await open()
+        const b = w.find('.feedback-btn')
+        expect(b.find('.header-pill__wide').text()).toBe('Questions & Recommendations')
+        expect(b.find('.header-pill__narrow').text()).toBe('Recommendations')
+    })
+
+    test('Arabic screen: أسئلة وتوصيات / توصيات', async () => {
+        const w = await open({ locale: 'ar' })
+        expect(w.find('.feedback-btn .header-pill__wide').text()).toBe('أسئلة وتوصيات')
+        expect(w.find('.feedback-btn .header-pill__narrow').text()).toBe('توصيات')
+    })
+
+    test('Tutorials opens the video playlist in a new tab safely; on phones only the icon shows', async () => {
+        const w = await open()
+        const a = w.find('a.tutorials-btn')
+        expect(a.attributes('href')).toBe('https://www.youtube.com/playlist?list=PLInHv_zdcbRY')
+        expect(a.attributes('target')).toBe('_blank')
+        expect(a.attributes('rel')).toContain('noopener')
+        expect(a.attributes('aria-label')).toBe('Tutorials')
+        expect(a.find('.header-pill__wide').text()).toBe('Tutorials')
+        expect(a.find('.header-pill__narrow').exists()).toBe(false)
+    })
+})
+
+describe('opening balance reminder', () => {
+    const reminded = (props = {}, prompt = { show: true, last_day: '2027-06-14' }) => open(props, { openingBalancePrompt: prompt })
+    beforeEach(() => { sessionStorage.clear(); router.patch.mockReset(); router.visit.mockReset() })
+
+    test('a new company\'s admin is invited, with the last day', async () => {
+        const w = await reminded()
+        const box = w.find('.ob-prompt')
+        expect(box.text()).toContain('Enter your opening balances')
+        expect(box.text()).toContain('14 Jun 2027')
+    })
+
+    test('Later by one user does not hide it for another user in the same tab', async () => {
+        const w = await reminded()
+        await w.find('.ob-prompt .btn-ghost').trigger('click')
+        expect((await reminded({ id: 2 })).find('.ob-prompt').exists()).toBe(true)
+    })
+
+    test('nothing when the server says not to', async () => {
+        expect((await reminded({}, { show: false, last_day: null })).find('.ob-prompt').exists()).toBe(false)
+        expect((await open()).find('.ob-prompt').exists()).toBe(false)
+    })
+
+    test('not on the opening balance page itself', async () => {
+        current = 'app.opening-balance.index'
+        expect((await reminded()).find('.ob-prompt').exists()).toBe(false)
+    })
+
+    test('Later closes it for this visit without telling the server', async () => {
+        const w = await reminded()
+        await w.find('.ob-prompt .btn-ghost').trigger('click')
+        expect(w.find('.ob-prompt').exists()).toBe(false)
+        expect(router.patch).not.toHaveBeenCalled()
+        expect((await reminded()).find('.ob-prompt').exists()).toBe(false)
+    })
+
+    test('"Do not show this again" is saved on the server when it is closed', async () => {
+        const w = await reminded()
+        await w.find('.ob-prompt input[type=checkbox]').setValue(true)
+        await w.find('.ob-prompt .btn-ghost').trigger('click')
+        expect(router.patch).toHaveBeenCalledWith('/app.preferences.opening-balance-prompt', {}, expect.objectContaining({ preserveScroll: true }))
+    })
+
+    test('the button goes to the opening balance page', async () => {
+        const w = await reminded()
+        await w.find('.ob-prompt .btn-primary').trigger('click')
+        expect(router.visit).toHaveBeenCalledWith('/app.opening-balance.index')
+        expect(router.patch).not.toHaveBeenCalled()
+        expect(w.find('.ob-prompt').exists()).toBe(false)
+    })
+
+    test('going to the page with the box ticked saves the choice first, then goes', async () => {
+        const w = await reminded()
+        await w.find('.ob-prompt input[type=checkbox]').setValue(true)
+        await w.find('.ob-prompt .btn-primary').trigger('click')
+        expect(router.patch).toHaveBeenCalledTimes(1)
+        expect(router.visit).not.toHaveBeenCalled()
+        router.patch.mock.calls[0][2].onFinish()
+        expect(router.visit).toHaveBeenCalledWith('/app.opening-balance.index')
     })
 })

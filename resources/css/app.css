@@ -531,7 +531,13 @@ table.lines input, table.lines select,
         min-width: 0;
         max-width: 100%;
     }
-    .app-header .app-header__title { font-size: 16px; }
+    .app-header .app-header__title {
+        font-size: 16px;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
     .app-header .app-header__company {
         display: block;
         max-width: 100%;

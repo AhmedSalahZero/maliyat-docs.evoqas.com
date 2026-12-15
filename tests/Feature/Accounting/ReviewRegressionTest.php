@@ -104,7 +104,7 @@ class ReviewRegressionTest extends TestCase
 
         $this->post('/app/expenses', $this->cashRent(5000, '2026-11-05'));
 
-        $this->assertSame('There is not enough money in the cash box: it would be below zero on 2026-11-05. The most you can pay from the cash box on that date is 1,000.00. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.', session('error'));
+        $this->assertSame('There is not enough money in the cash box: it would be below zero on 2026-11-05. The most you can pay from the cash box on that date is 1,000.00. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.', session('error'));
     }
 
     /** Round 3, H1: the number is the most that can still be paid in cash on that date, not that day's balance. */
@@ -116,7 +116,7 @@ class ReviewRegressionTest extends TestCase
         $this->post('/app/expenses', ['category_id' => $this->expenseCategory('Office Supplies')->id] + $this->cashRent(7000, '2026-11-10'));
 
         $this->assertSame(
-            'There is not enough money in the cash box: it would be below zero on 2026-11-10. The most you can pay from the cash box on that date is 500.00. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.',
+            'There is not enough money in the cash box: it would be below zero on 2026-11-10. The most you can pay from the cash box on that date is 500.00. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.',
             session('error'),
         );
     }
@@ -129,7 +129,7 @@ class ReviewRegressionTest extends TestCase
 
         $this->post('/app/expenses', $this->cashRent(100, '2026-12-01'));
 
-        $this->assertSame('Nothing can be paid from the cash box on 2026-12-01, because its balance is zero or below on that day or later. To add money to the cash box, dated 2026-12-01 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.', session('error'));
+        $this->assertSame('Nothing can be paid from the cash box on 2026-12-01, because its balance is zero or below on that day or later. To add money to the cash box, dated 2026-12-01 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.', session('error'));
         $this->assertStringNotContainsString('lower the amount', (string) session('error'));
     }
 
@@ -146,7 +146,7 @@ class ReviewRegressionTest extends TestCase
         ]]);
 
         $this->assertFalse((bool) $custody->fresh()->settled);
-        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-10. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.', session('error'));
+        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-10. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.', session('error'));
     }
 
     public function test_refused_delete_names_the_day_the_cash_box_goes_below_zero(): void
@@ -156,7 +156,7 @@ class ReviewRegressionTest extends TestCase
         $this->delete("/app/payments/{$advance->id}");
 
         $this->assertNotNull(Payment::find($advance->id));
-        $this->assertSame('This cannot be deleted because the cash box would be below zero on 2026-11-05. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.', session('error'));
+        $this->assertSame('This cannot be deleted because the cash box would be below zero on 2026-11-05. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.', session('error'));
     }
 
     public function test_refused_receipt_edit_names_the_day_and_gives_no_pay_from_bank_advice(): void
@@ -166,7 +166,7 @@ class ReviewRegressionTest extends TestCase
         $this->patch("/app/payments/{$advance->id}", ['date' => '2026-11-01', 'amount' => 100, 'method' => 'cash']);
 
         $this->assertMoney(5000.00, (float) $advance->fresh()->amount);
-        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-05. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.', session('error'));
+        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-05. To add money to the cash box, dated 2026-11-05 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.', session('error'));
     }
 
     /** Decision 2026-12-08 (R2-1): a sale correction fixes a typing mistake on the sale's own date; money handed back today is a return. */
@@ -175,7 +175,7 @@ class ReviewRegressionTest extends TestCase
         $sale = $this->walkInCorrection(true);
 
         $this->assertMoney(2000.00, (float) $sale->amount, 'cash was 200 on 11-10');
-        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-10. If the money was handed back to the customer today, record it with "Apply quantity return" instead of editing the sale. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal). Or move money in from the bank or the wallet in Internal money transfer.', session('error'));
+        $this->assertSame('This cannot be saved because the cash box would be below zero on 2026-11-10. If the money was handed back to the customer today, record it with "Apply quantity return" instead of editing the sale. To add money to the cash box, dated 2026-11-10 or earlier: record a customer collection in Receive / Pay, or money from a partner (Capital injection) in Owner Transactions (Owner injection / withdrawal), or move money in from the bank or the wallet in Internal money transfer, or enter or correct the opening cash in Settings > Opening Balance.', session('error'));
     }
 
     public function test_walk_in_correction_goes_through_when_no_day_goes_below_zero(): void
@@ -200,10 +200,8 @@ class ReviewRegressionTest extends TestCase
         $this->ok('POST', '/app/payments/receive', ['sale_id' => $sale->id, 'date' => '2026-11-01', 'amount' => 5000, 'method' => 'cash']);
         $this->ok('POST', '/app/expenses', $this->cashRent(5000, '2026-11-02'));
 
-        $this->put("/app/sales/{$sale->id}", [
-            'customer_id' => $cashCustomer->id, 'date' => $sale->date->toDateString(), 'vat_rate' => 0,
-            'lines' => [['description' => 'Opening balance', 'qty' => 1, 'unit_price' => 3000]],
-        ]);
+        // Corrected on the Opening Balance screen since 2026-12-15.
+        $this->put("/app/opening-balance/customers/{$sale->id}", ['customer_id' => $cashCustomer->id, 'amount' => 3000]);
 
         $this->assertMoney(5000.00, (float) $sale->fresh()->amount);
         $this->assertMoney(0.00, $this->gl('1000'));
@@ -219,27 +217,26 @@ class ReviewRegressionTest extends TestCase
         $sale = Sale::where('is_opening_balance', true)->firstOrFail();
         $this->ok('POST', '/app/payments/receive', ['sale_id' => $sale->id, 'date' => '2026-11-01', 'amount' => 5000, 'method' => 'cash']);
 
-        $this->ok('PUT', "/app/sales/{$sale->id}", [
-            'customer_id' => $cashCustomer->id, 'date' => $sale->date->toDateString(), 'vat_rate' => 0,
-            'lines' => [['description' => 'Opening balance', 'qty' => 1, 'unit_price' => 3000]],
-        ]);
+        $this->ok('PUT', "/app/opening-balance/customers/{$sale->id}", ['customer_id' => $cashCustomer->id, 'amount' => 3000]);
 
         $this->assertMoney(3000.00, (float) $sale->fresh()->amount);
         $this->assertMoney(3000.00, $this->gl('1000'));
         $this->assertLedgerBalanced();
     }
 
-    // ── Round 1, A2: Opening Balance reset after some cash was spent ──
+    // ── Round 1, A2: correcting the opening cash after some was spent ──
+    //  "Clear and redo" is gone (2026-12-15). The opening cash is now
+    //  corrected in place: raising it, or lowering it to what is still
+    //  needed, goes through after cash was spent.
 
-    public function test_opening_balance_can_be_reset_after_cash_was_spent(): void
+    public function test_opening_cash_can_be_corrected_after_cash_was_spent(): void
     {
         $this->openWith(50000, 800000);
         $this->ok('POST', '/app/expenses', $this->cashRent(45000, '2026-11-10'));
 
-        $response = $this->delete('/app/opening-balance');
+        $this->ok('PUT', '/app/opening-balance/cash-bank', ['cash_amount' => 45000, 'bank_amount' => 800000]);
 
-        $response->assertSessionHasNoErrors();
-        $response->assertSessionMissing('error');
+        $this->assertMoney(0.00, $this->gl('1000'));
     }
 
     // ── Round 1, A1: a credit receipt changed while the same credit is being used ──
@@ -368,14 +365,8 @@ class ReviewRegressionTest extends TestCase
         $purchase = InventoryPurchase::where('is_opening_balance', true)->firstOrFail();
         $line = $purchase->lines()->firstOrFail();
 
-        // Purchases > Edit pre-fills the line exactly as stored; the owner changes 240 to 230.
-        $this->ok('PUT', "/app/inventory-purchases/{$purchase->id}", [
-            'vendor_id' => $purchase->vendor_id, 'date' => '2026-01-01', 'vat_rate' => 0,
-            'lines' => [[
-                'item_id' => $juice->id, 'qty' => 230, 'unit_price' => 12.50,
-                'uom' => $line->uom, 'qty_per_uom' => (float) $line->qty_per_uom, 'base_unit_name' => $line->base_unit_name,
-            ]],
-        ]);
+        // Corrected on the Opening Balance screen: the owner changes 240 to 230.
+        $this->ok('PUT', "/app/opening-balance/inventory/{$line->id}", ['item_id' => $juice->id, 'qty' => 230, 'unit_price' => 12.50]);
 
         $juice = Item::find($juice->id);
         $this->assertEquals(24, (float) $juice->qty_per_uom, 'still bought by the carton of 24');
@@ -393,9 +384,12 @@ class ReviewRegressionTest extends TestCase
         $van = EquipmentPurchase::where('is_opening_balance', true)->firstOrFail();
         $life = (int) $van->useful_life_years;
 
-        $this->ok('PUT', "/app/equipment-purchases/{$van->id}", [
-            'vendor_id' => $van->vendor_id, 'category_id' => $van->category_id, 'name' => 'Delivery Van',
-            'qty' => 1, 'unit_price' => 36000, 'date' => '2024-01-01',
+        // The screen shows the depreciation before the app filled in; the
+        // owner changes only the cost.
+        $this->ok('PUT', "/app/opening-balance/equipment/{$van->id}", [
+            'category_id' => $van->category_id, 'name' => 'Delivery Van',
+            'amount' => 36000, 'date' => '2024-01-01',
+            'accumulated_depreciation' => app(\App\Services\OpeningBalanceService::class)->beforeAppDepreciation($van),
         ]);
 
         // What the wizard gives for 36,000 left blank: 24 months before 2026-01.

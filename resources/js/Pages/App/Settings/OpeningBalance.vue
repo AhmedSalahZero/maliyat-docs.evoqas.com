@@ -3,17 +3,18 @@
 //  Maliyat Docs — Settings/OpeningBalance.vue
 //  Location: resources/js/Pages/App/Settings/OpeningBalance.vue
 //
-//  A one-time setup screen for a company just starting to use
+//  The setup screen for a company just starting to use
 //  Maliyat Docs with real, pre-existing balances. Plain questions,
 //  no accounting words anywhere on this page ("debit"/"credit"/
 //  "journal"/"equity" never appear) — the double-entry bookkeeping
 //  behind it lives entirely in OpeningBalanceService/JournalService.
 //
-//  Once posted, this screen goes read-only and shows what was
-//  entered (read back from the real Sale/Expense/InventoryPurchase/
-//  EquipmentPurchase records it created — see
-//  OpeningBalanceController::index()). A company_admin can reset it
-//  to redo the whole thing if the first attempt had mistakes.
+//  Once posted, it shows what was entered (read back from the real
+//  Sale/Expense/InventoryPurchase/EquipmentPurchase records it
+//  created — see OpeningBalanceController::index()). A company admin
+//  corrects, adds or deletes one line at a time, for six months from
+//  the day the company was created (OpeningBalanceWindow). Each save
+//  recalculates everything that depends on the line before it returns.
 // ══════════════════════════════════════════════════════════════════
 
 import { ref, computed, watch } from 'vue';
@@ -24,6 +25,7 @@ import FormInstructions from '@/Components/App/FormInstructions.vue';
 import AppIcon from '@/Components/App/AppIcon.vue';
 import ComboSelect from '@/Components/App/ComboSelect.vue';
 import ConfirmDialog from '@/Components/App/ConfirmDialog.vue';
+import EditPaymentsPanel from '@/Components/App/EditPaymentsPanel.vue';
 import { useAppTranslations } from '@/composables/useAppTranslations';
 import { useMoneyFormat } from '@/composables/useMoneyFormat';
 import { useBusinessType } from '@/composables/useBusinessType';
@@ -35,7 +37,11 @@ const props = defineProps({
     vendors: { type: Array, default: () => [] },
     items: { type: Array, default: () => [] },
     equipmentCategories: { type: Array, default: () => [] },
+    paymentChannels: { type: Array, default: () => [] },
     canManage: { type: Boolean, default: false },
+    windowOpen: { type: Boolean, default: true },
+    lastDay: { type: String, default: '' },
+    firstActivityDate: { type: String, default: null },
 });
 
 const page = usePage();
@@ -43,6 +49,17 @@ const { t, locale } = useAppTranslations();
 const { currency, money } = useMoneyFormat();
 
 const isPosted = computed(() => props.header.status === 'posted');
+const canEdit = computed(() => props.canManage && props.windowOpen);
+
+function readableDate(value) {
+    if (!value) return '';
+    const date = new Date(`${value}T00:00:00`);
+    if (Number.isNaN(date.getTime())) return value;
+    return new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-EG' : 'en-GB', {
+        day: '2-digit', month: 'short', year: 'numeric',
+    }).format(date);
+}
+const lastDayLabel = computed(() => readableDate(props.lastDay));
 const { isProduction } = useBusinessType();
 
 // ── Quick-add lookup lists (customer / vendor / item) ─────────────
@@ -61,10 +78,35 @@ const creatingItem = ref(null);
 // the Inventory Purchase page.
 const newItemIsRawMaterial = ref({});
 
+const creatingFlag = { customer: () => creatingCustomer, vendor: () => creatingVendor, item: () => creatingItem };
+
 async function quickAdd(kind, name, list, routeName, onDone, extra = {}) {
-    const { data } = await axios.post(route(routeName), { name, ...extra }, { headers: { Accept: 'application/json' } });
-    list.value.push(data);
-    onDone(data.id);
+    try {
+        const { data } = await axios.post(route(routeName), { name, ...extra }, { headers: { Accept: 'application/json' } });
+        list.value.push(data);
+        onDone(data.id);
+    } catch {
+        // Refused (a name already used shows its own message, see
+        // bootstrap.js) or failed: unlock the picker so it can be used
+        // again without reloading the page.
+        creatingFlag[kind]().value = null;
+    }
+}
+
+// Payments of the line being edited: a wrong collection or payment is
+// corrected here, since the lists no longer open opening documents.
+const channelList = ref([...props.paymentChannels]);
+const creatingChannel = ref(false);
+async function createChannel(name) {
+    creatingChannel.value = true;
+    try {
+        const { data } = await axios.post(route('app.payment-channels.store'), { name }, { headers: { Accept: 'application/json' } });
+        channelList.value.push(data);
+    } catch {
+        // The message, if any, is shown by bootstrap.js.
+    } finally {
+        creatingChannel.value = false;
+    }
 }
 
 // ── Form state ─────────────────────────────────────────────────
@@ -114,18 +156,98 @@ watch(() => form.opening_date, (openingDate) => {
     });
 });
 
-const showResetConfirm = ref(false);
-
 function submit() {
     form.post(route('app.opening-balance.store'), { preserveScroll: true });
 }
 
-function confirmReset() {
-    showResetConfirm.value = true;
+// ── Correcting a posted opening balance, one line at a time ─────────
+// One modal for every kind of line. `editing.id` is null when adding.
+const editing = ref(null); // { kind, id, paid }
+// A fresh form for every line opened, so nothing from the last one is kept.
+const lineForm = ref(useForm({}));
+const lineErrors = computed(() => [...new Set(Object.values(lineForm.value.errors))]);
+
+const blankLine = {
+    'cash-bank': () => ({ cash_amount: props.header.cash_amount || 0, bank_amount: props.header.bank_amount || 0 }),
+    customers: () => ({ customer_id: null, amount: null }),
+    suppliers: () => ({ vendor_id: null, amount: null }),
+    inventory: () => ({ item_id: null, qty: null, unit_price: null }),
+    equipment: () => ({ name: '', category_id: null, amount: null, date: props.header.opening_date, accumulated_depreciation: null }),
+};
+
+const fromRow = {
+    customers: (row) => ({ customer_id: row.customer_id, amount: row.amount }),
+    suppliers: (row) => ({ vendor_id: row.vendor_id, amount: row.amount }),
+    inventory: (row) => ({ item_id: row.item_id, qty: row.qty, unit_price: row.unit_price }),
+    equipment: (row) => ({ name: row.name, category_id: row.category_id, amount: row.amount, date: row.date, accumulated_depreciation: row.accumulated_depreciation }),
+};
+
+function openLine(kind, row = null) {
+    const values = row ? fromRow[kind](row) : blankLine[kind]();
+    lineForm.value = useForm(values);
+    editing.value = { kind, id: row?.id ?? null };
 }
-function doReset() {
-    router.delete(route('app.opening-balance.reset'), { preserveScroll: true });
+
+// Read from the page props, not copied when the window opened: after a
+// payment is removed in the window the page reloads and this follows.
+const editingRow = computed(() => {
+    const kind = editing.value?.kind;
+    if (!editing.value?.id || !['customers', 'suppliers'].includes(kind)) return null;
+    return (props.lines?.[kind] ?? []).find((row) => row.id === editing.value.id) ?? null;
+});
+const editingPaid = computed(() => Number(editingRow.value?.paid || 0));
+
+function closeLine() {
+    if (lineForm.value.processing) return;
+    editing.value = null;
 }
+
+function saveLine() {
+    const { kind, id } = editing.value;
+    const options = { preserveScroll: true, onSuccess: () => { editing.value = null; } };
+
+    if (kind === 'cash-bank') {
+        lineForm.value.put(route('app.opening-balance.cash-bank'), options);
+    } else if (id) {
+        lineForm.value.put(route('app.opening-balance.lines.update', { kind, id }), options);
+    } else {
+        lineForm.value.post(route('app.opening-balance.lines.store', { kind }), options);
+    }
+}
+
+// ConfirmDialog closes itself before it emits "confirm", so the line
+// to delete is kept apart from whether the dialog is open.
+const showDelete = ref(false);
+const deleteTarget = ref(null); // { kind, id }
+// The recalculation runs inside the request: no second Delete meanwhile.
+const deleting = ref(false);
+function askDelete(kind, row) {
+    if (deleting.value) return;
+    deleteTarget.value = { kind, id: row.id };
+    showDelete.value = true;
+}
+function doDelete() {
+    if (!deleteTarget.value || deleting.value) return;
+    const { kind, id } = deleteTarget.value;
+    deleteTarget.value = null;
+    deleting.value = true;
+    router.delete(route('app.opening-balance.lines.destroy', { kind, id }), {
+        preserveScroll: true,
+        onFinish: () => { deleting.value = false; },
+    });
+}
+
+const modalTitle = computed(() => ({
+    'cash-bank': t('ob_cash_bank_title'),
+    customers: t('ob_customers_title'),
+    suppliers: t('ob_suppliers_title'),
+    inventory: t('ob_inventory_title'),
+    equipment: t('ob_equipment_title'),
+}[editing.value?.kind] ?? ''));
+
+const lineItem = computed(() => itemList.value.find((i) => i.id === lineForm.value.item_id) ?? null);
+const lineItemPacked = computed(() => (lineItem.value && Number(lineItem.value.qty_per_uom) > 1 && lineItem.value.base_unit_name ? lineItem.value : null));
+const categoryLabel = (row) => (locale.value === 'ar' && row.category_name_ar ? row.category_name_ar : row.category_name);
 </script>
 
 <template>
@@ -143,7 +265,12 @@ function doReset() {
         />
         <p class="ob-subtitle">{{ t('opening_balance_subtitle') }}</p>
 
-        <!-- ══════════════ POSTED — read-only summary ══════════════ -->
+        <!-- How long the opening balance can still be entered or corrected. -->
+        <div v-if="canManage && lastDay" class="card ob-window" :class="{ 'ob-window--closed': !windowOpen }">
+            {{ windowOpen ? t('ob_window_open_notice', { date: lastDayLabel }) : t('ob_window_closed_notice', { date: lastDayLabel }) }}
+        </div>
+
+        <!-- ══════════════ POSTED — one line at a time ══════════════ -->
         <template v-if="isPosted">
             <div class="card ob-posted-banner">
                 <AppIcon name="box" />
@@ -151,42 +278,41 @@ function doReset() {
             </div>
 
             <div class="card ob-section">
-                <h3 class="sub">{{ t('ob_cash_bank_title') }}</h3>
+                <div class="ob-section-head">
+                    <h3 class="sub">{{ t('ob_cash_bank_title') }}</h3>
+                    <button v-if="canEdit" type="button" class="btn btn-ghost btn-sm" @click="openLine('cash-bank')">{{ t('ob_edit') }}</button>
+                </div>
+                <div class="ob-summary-row"><span>{{ t('ob_date_label') }}</span><strong>{{ readableDate(header.opening_date) }}</strong></div>
                 <div class="ob-summary-row"><span>{{ t('ob_cash_label') }}</span><strong>{{ currency }} {{ money(header.cash_amount) }}</strong></div>
                 <div class="ob-summary-row"><span>{{ t('ob_bank_label') }}</span><strong>{{ currency }} {{ money(header.bank_amount) }}</strong></div>
             </div>
 
-            <div v-if="lines.customers.length" class="card ob-section">
-                <h3 class="sub">{{ t('ob_customers_title') }}</h3>
-                <div v-for="row in lines.customers" :key="row.id" class="ob-summary-row">
-                    <span>{{ row.customer_name }}</span><strong>{{ currency }} {{ money(row.amount) }}</strong>
+            <div v-for="section in [
+                    { kind: 'customers', title: 'ob_customers_title', add: 'ob_add_customer', rows: lines.customers },
+                    { kind: 'suppliers', title: 'ob_suppliers_title', add: 'ob_add_supplier', rows: lines.suppliers },
+                    { kind: 'inventory', title: 'ob_inventory_title', add: 'ob_add_item', rows: lines.inventory },
+                    { kind: 'equipment', title: 'ob_equipment_title', add: 'ob_add_equipment', rows: lines.equipment },
+                ]"
+                v-show="canEdit || section.rows.length"
+                :key="section.kind"
+                class="card ob-section"
+            >
+                <h3 class="sub">{{ t(section.title) }}</h3>
+                <p v-if="!section.rows.length" class="ob-help">{{ t('ob_section_empty') }}</p>
+                <div v-for="row in section.rows" :key="row.id" class="ob-summary-row ob-line">
+                    <span class="ob-line-name">
+                        <template v-if="section.kind === 'customers'">{{ row.customer_name }}</template>
+                        <template v-else-if="section.kind === 'suppliers'">{{ row.vendor_name }}</template>
+                        <template v-else-if="section.kind === 'inventory'">{{ row.item_name }} — {{ row.qty }} {{ row.base_unit_name }}</template>
+                        <template v-else>{{ row.name }} — {{ categoryLabel(row) }}</template>
+                    </span>
+                    <strong>{{ currency }} {{ money(section.kind === 'inventory' ? row.line_total : row.amount) }}</strong>
+                    <span v-if="canEdit" class="ob-line-actions">
+                        <button type="button" class="btn btn-ghost btn-sm" @click="openLine(section.kind, row)">{{ t('ob_edit') }}</button>
+                        <button type="button" class="btn btn-ghost btn-sm ob-delete" :disabled="deleting" @click="askDelete(section.kind, row)">{{ t('ob_delete') }}</button>
+                    </span>
                 </div>
-            </div>
-
-            <div v-if="lines.suppliers.length" class="card ob-section">
-                <h3 class="sub">{{ t('ob_suppliers_title') }}</h3>
-                <div v-for="row in lines.suppliers" :key="row.id" class="ob-summary-row">
-                    <span>{{ row.vendor_name }}</span><strong>{{ currency }} {{ money(row.amount) }}</strong>
-                </div>
-            </div>
-
-            <div v-if="lines.inventory.length" class="card ob-section">
-                <h3 class="sub">{{ t('ob_inventory_title') }}</h3>
-                <div v-for="row in lines.inventory" :key="row.id" class="ob-summary-row">
-                    <span>{{ row.item_name }} — {{ row.qty }}</span><strong>{{ currency }} {{ money(row.line_total) }}</strong>
-                </div>
-            </div>
-
-            <div v-if="lines.equipment.length" class="card ob-section">
-                <h3 class="sub">{{ t('ob_equipment_title') }}</h3>
-                <div v-for="row in lines.equipment" :key="row.id" class="ob-summary-row">
-                    <span>{{ row.name }} — {{ row.category_name }}</span><strong>{{ currency }} {{ money(row.amount) }}</strong>
-                </div>
-            </div>
-
-            <div v-if="canManage" class="ob-reset-wrap">
-                <button type="button" class="btn btn-secondary" @click="confirmReset">{{ t('ob_reset_button') }}</button>
-                <p class="ob-reset-hint">{{ t('ob_reset_hint') }}</p>
+                <button v-if="canEdit" type="button" class="btn btn-ghost btn-sm" @click="openLine(section.kind)">+ {{ t(section.add) }}</button>
             </div>
         </template>
 
@@ -194,10 +320,11 @@ function doReset() {
         <form v-else @submit.prevent="submit">
             <div v-if="!canManage" class="empty">{{ t('ob_admin_only') }}</div>
 
-            <template v-else>
+            <template v-else-if="windowOpen">
                 <div class="form-group">
                     <label class="form-label">{{ t('ob_date_label') }}</label>
-                    <input type="date" class="form-input" v-model="form.opening_date" style="max-width: 220px;" />
+                    <input type="date" class="form-input" v-model="form.opening_date" :max="firstActivityDate || undefined" style="max-width: 220px;" />
+                    <p v-if="firstActivityDate" class="ob-help ob-date-hint">{{ t('ob_date_first_activity_hint', { date: readableDate(firstActivityDate) }) }}</p>
                 </div>
 
                 <!-- Cash & Bank -->
@@ -352,19 +479,168 @@ function doReset() {
                     <button type="submit" class="btn btn-primary btn-block" :disabled="form.processing">
                         {{ t('ob_submit_button') }}
                     </button>
-                    <p class="ob-submit-hint">{{ t('ob_submit_hint') }}</p>
+                    <p class="ob-submit-hint">{{ t('ob_submit_hint', { date: lastDayLabel }) }}</p>
                 </div>
             </template>
         </form>
 
+        <!-- One line of a posted opening balance, added or corrected. -->
+        <transition name="fade-in">
+            <div v-if="editing" class="modal-backdrop" @click.self="closeLine">
+                <div class="modal-sheet ob-modal slide-up">
+                    <div class="modal-sheet__handle"></div>
+                    <h2 class="ob-modal__title">{{ modalTitle }}</h2>
+
+                    <form id="ob-line-form" class="ob-modal__form" @submit.prevent="saveLine">
+
+                    <template v-if="editing.kind === 'cash-bank'">
+                        <div class="field">
+                            <label>{{ t('ob_cash_label') }}</label>
+                            <input type="number" step="0.01" min="0" class="form-input inp-money" v-model="lineForm.cash_amount" placeholder="0.00" />
+                        </div>
+                        <div class="field">
+                            <label>{{ t('ob_bank_label') }}</label>
+                            <input type="number" step="0.01" min="0" class="form-input inp-money" v-model="lineForm.bank_amount" placeholder="0.00" />
+                        </div>
+                    </template>
+
+                    <template v-else-if="editing.kind === 'customers' || editing.kind === 'suppliers'">
+                        <div class="field">
+                            <label>{{ editing.kind === 'customers' ? t('ob_customer_label') : t('ob_supplier_label') }}</label>
+                            <template v-if="editingPaid > 0">
+                                <strong>{{ editing.kind === 'customers'
+                                    ? customerList.find((c) => c.id === lineForm.customer_id)?.name
+                                    : vendorList.find((v) => v.id === lineForm.vendor_id)?.name }}</strong>
+                                <p class="ob-help">{{ t('ob_paid_hint', { amount: `${currency} ${money(editingPaid)}` }) }}</p>
+                            </template>
+                            <ComboSelect
+                                v-else-if="editing.kind === 'customers'"
+                                v-model="lineForm.customer_id"
+                                :options="customerList"
+                                :placeholder="t('selectCustomerLbl')"
+                                :creating="creatingCustomer === 'modal'"
+                                :inline="false"
+                                @create="(name) => { creatingCustomer = 'modal'; quickAdd('customer', name, customerList, 'app.customers.store', (id) => { lineForm.customer_id = id; creatingCustomer = null; }); }"
+                            />
+                            <ComboSelect
+                                v-else
+                                v-model="lineForm.vendor_id"
+                                :options="vendorList"
+                                :placeholder="t('selectVendorLbl')"
+                                :creating="creatingVendor === 'modal'"
+                                :inline="false"
+                                @create="(name) => { creatingVendor = 'modal'; quickAdd('vendor', name, vendorList, 'app.vendors.store', (id) => { lineForm.vendor_id = id; creatingVendor = null; }); }"
+                            />
+                        </div>
+                        <div class="field">
+                            <label>{{ t('amountLbl') }}</label>
+                            <input type="number" step="0.01" min="0.01" class="form-input inp-money" v-model="lineForm.amount" placeholder="0.00" />
+                        </div>
+                    </template>
+
+                    <template v-else-if="editing.kind === 'inventory'">
+                        <div class="field">
+                            <label>{{ t('itemLbl') }}</label>
+                            <ComboSelect
+                                v-model="lineForm.item_id"
+                                :options="itemList"
+                                :placeholder="t('selectProductLbl')"
+                                :creating="creatingItem === 'modal'"
+                                :inline="false"
+                                @create="(name) => { creatingItem = 'modal'; quickAdd('item', name, itemList, 'app.items.store', (id) => { lineForm.item_id = id; creatingItem = null; }, { type: newItemIsRawMaterial.modal ? 'raw_material' : 'trading' }); }"
+                            />
+                            <label v-if="isProduction" class="raw-material-check" @mousedown.prevent>
+                                <input type="checkbox" v-model="newItemIsRawMaterial.modal">
+                                {{ t('newItemIsRawMaterialLbl') }}
+                            </label>
+                        </div>
+                        <div class="ob-modal__pair">
+                            <div class="field">
+                                <label>{{ t('qtyLbl') }}</label>
+                                <input type="number" step="0.01" min="0.01" class="form-input inp-count" v-model="lineForm.qty" :placeholder="t('ob_qty_placeholder')" />
+                            </div>
+                            <div class="field">
+                                <label>{{ t('unitCostLbl') }}</label>
+                                <input type="number" step="0.01" min="0.01" class="form-input inp-money" v-model="lineForm.unit_price" :placeholder="t('ob_unit_cost_placeholder')" />
+                            </div>
+                        </div>
+                        <p v-if="lineItemPacked" class="ob-unit-hint">
+                            {{ t('ob_qty_per_base_unit', { unit: lineItemPacked.base_unit_name, pack: lineItemPacked.uom }) }}
+                        </p>
+                        <div class="ob-row-linetotal">
+                            <span class="ob-line-total">{{ currency }} {{ money(inventoryLineTotal(lineForm)) }}</span>
+                        </div>
+                    </template>
+
+                    <template v-else>
+                        <div class="field">
+                            <label>{{ t('nameLbl') }}</label>
+                            <input type="text" class="form-input" v-model="lineForm.name" :placeholder="t('ob_equipment_name_placeholder')" />
+                        </div>
+                        <div class="field">
+                            <label>{{ t('typeLbl') }}</label>
+                            <select class="form-select" v-model="lineForm.category_id">
+                                <option :value="null">{{ t('ob_equipment_type_placeholder') }}</option>
+                                <option v-for="c in categoryList" :key="c.id" :value="c.id">
+                                    {{ locale === 'ar' && c.name_ar ? c.name_ar : c.name }}
+                                </option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label>{{ t('ob_equipment_cost_label') }}</label>
+                            <input type="number" step="0.01" min="0.01" class="form-input inp-money" v-model="lineForm.amount" placeholder="0.00" />
+                        </div>
+                        <div class="field">
+                            <label>{{ t('ob_equipment_date_title') }}</label>
+                            <input type="date" class="form-input inp-date" v-model="lineForm.date" :max="header.opening_date" />
+                        </div>
+                        <div class="field">
+                            <label>{{ t('ob_equipment_accum_placeholder') }}</label>
+                            <input type="number" step="0.01" min="0" class="form-input inp-money" v-model="lineForm.accumulated_depreciation"
+                                   placeholder="0.00" :title="t('ob_equipment_accum_title')" />
+                        </div>
+                    </template>
+
+                    <div v-if="lineErrors.length" class="alert warning ob-errors">
+                        <div v-for="message in lineErrors" :key="message">{{ message }}</div>
+                    </div>
+                    </form>
+
+                    <!-- Outside the line form: its own fields and buttons
+                         must not submit the line. -->
+                    <EditPaymentsPanel
+                        v-if="editingRow && editingRow.payments?.length"
+                        :payments="editingRow.payments"
+                        :total="Number(editingRow.amount)"
+                        :currency="currency"
+                        :direction="editing.kind === 'customers' ? 'in' : 'out'"
+                        :payable-type="editing.kind === 'suppliers' ? 'expense' : null"
+                        :payable-id="editingRow.id"
+                        :channels="channelList"
+                        :creating-channel="creatingChannel"
+                        @create-channel="createChannel"
+                    />
+
+                    <p class="ob-help ob-recalc-hint">{{ t('ob_recalc_hint') }}</p>
+
+                    <div class="ob-modal__actions">
+                        <button type="button" class="btn btn-ghost" :disabled="lineForm.processing" @click="closeLine">{{ t('cancelBtn') }}</button>
+                        <button type="submit" form="ob-line-form" class="btn btn-primary" :disabled="lineForm.processing">
+                            {{ lineForm.processing ? t('ob_saving') : t('ob_save') }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </transition>
+
         <ConfirmDialog
-            v-model:open="showResetConfirm"
-            :title="t('ob_reset_confirm_title')"
-            :message="t('ob_reset_confirm_message')"
-            :confirm-label="t('ob_reset_button')"
+            v-model:open="showDelete"
+            :title="t('ob_delete_confirm_title')"
+            :message="t('ob_delete_confirm_message')"
+            :confirm-label="t('ob_delete')"
             :cancel-label="t('cancelBtn')"
             danger
-            @confirm="doReset"
+            @confirm="doDelete"
         />
     </AppLayout>
 </template>
@@ -496,6 +772,23 @@ function doReset() {
 }
 .ob-posted-banner svg { width: 20px; height: 20px; flex-shrink: 0; }
 
-.ob-reset-wrap { text-align: center; margin: 24px 0 40px; }
-.ob-reset-hint { font-size: 12px; color: var(--color-text-muted); margin-top: 8px; max-width: 360px; margin-inline: auto; }
+.ob-window { padding: 12px 16px; margin-bottom: 16px; font-size: 13px; color: var(--color-text-secondary); }
+.ob-window--closed { color: var(--color-danger); }
+.ob-date-hint { margin: 6px 0 0; }
+.ob-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ob-line { flex-wrap: wrap; gap: 4px 12px; }
+.ob-line-name { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.ob-line-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.ob-delete { color: var(--color-danger); }
+.ob-modal { max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.ob-modal__form { display: flex; flex-direction: column; gap: 12px; }
+.ob-modal .field { display: flex; flex-direction: column; gap: 6px; flex: none; }
+/* The app-wide .field grows to 200px in a flex row; in this column
+   it would push every field 200px apart. */
+.ob-modal__pair { display: flex; gap: 10px; }
+.ob-modal__pair .field { flex: 1 1 0; min-width: 0; }
+.ob-modal__pair .field input { min-width: 0; }
+.ob-modal__title { font-size: 16px; margin: 0; }
+.ob-modal__actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ob-recalc-hint { margin: 0; }
 </style>

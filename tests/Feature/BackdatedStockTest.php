@@ -348,21 +348,28 @@ class BackdatedStockTest extends TestCase
         Cache::flush();
     }
 
-    public function test_resetting_opening_stock_that_was_sold_is_refused(): void
+    private function removeOpeningStockLine()
+    {
+        $line = InventoryPurchase::query()->where('is_opening_balance', true)->firstOrFail()->lines()->firstOrFail();
+
+        return $this->delete(route('app.opening-balance.lines.destroy', ['kind' => 'inventory', 'id' => $line->id]));
+    }
+
+    public function test_removing_opening_stock_that_was_sold_is_refused(): void
     {
         $this->postOpeningStock(40);
         $this->sell(40, '2026-09-05')->assertSessionHasNoErrors();
 
-        $this->delete(route('app.opening-balance.reset'))->assertSessionHas('error');
+        $this->removeOpeningStockLine()->assertSessionHasErrors('qty');
 
         $this->assertSame(1, InventoryPurchase::query()->where('is_opening_balance', true)->count());
     }
 
-    public function test_resetting_unsold_opening_stock_is_allowed_and_clears_the_stock_ledger(): void
+    public function test_removing_unsold_opening_stock_is_allowed_and_clears_the_stock_ledger(): void
     {
         $this->postOpeningStock(40);
 
-        $this->delete(route('app.opening-balance.reset'))->assertSessionMissing('error');
+        $this->removeOpeningStockLine()->assertSessionHasNoErrors();
 
         $this->assertSame(0, InventoryPurchase::query()->where('is_opening_balance', true)->count());
         $this->assertSame(

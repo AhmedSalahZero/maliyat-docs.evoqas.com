@@ -324,7 +324,13 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
         // ── Opening Balances (one-time setup, company_admin) ────────
         Route::get('/opening-balance', [OpeningBalanceController::class, 'index'])->name('opening-balance.index');
         Route::post('/opening-balance', [OpeningBalanceController::class, 'store'])->name('opening-balance.store');
-        Route::delete('/opening-balance', [OpeningBalanceController::class, 'reset'])->name('opening-balance.reset');
+        Route::put('/opening-balance/cash-bank', [OpeningBalanceController::class, 'updateCashBank'])->name('opening-balance.cash-bank');
+        Route::post('/opening-balance/{kind}', [OpeningBalanceController::class, 'storeLine'])
+            ->whereIn('kind', ['customers', 'suppliers', 'inventory', 'equipment'])->name('opening-balance.lines.store');
+        Route::put('/opening-balance/{kind}/{id}', [OpeningBalanceController::class, 'updateLine'])
+            ->whereIn('kind', ['customers', 'suppliers', 'inventory', 'equipment'])->whereNumber('id')->name('opening-balance.lines.update');
+        Route::delete('/opening-balance/{kind}/{id}', [OpeningBalanceController::class, 'destroyLine'])
+            ->whereIn('kind', ['customers', 'suppliers', 'inventory', 'equipment'])->whereNumber('id')->name('opening-balance.lines.destroy');
 
         // ── Team (company_admin manages employees) ───────────────────
         Route::get('/team', [AppUserController::class, 'index'])->name('team.index');
@@ -351,6 +357,13 @@ Route::middleware(['auth', 'auth.session', 'verified', 'member', 'no-duplicate']
 
             return back();
         })->name('preferences.theme')->withoutMiddleware('no-duplicate');
+
+        // "Do not show this again" on the opening balance reminder.
+        Route::patch('/preferences/opening-balance-prompt', function (Request $request) {
+            $request->user()->forceFill(['opening_balance_prompt_dismissed_at' => now()])->save();
+
+            return back();
+        })->name('preferences.opening-balance-prompt')->withoutMiddleware('no-duplicate');
 
         Route::patch('/preferences/locale', function (Request $request) {
             $request->validate(['locale' => ['required', 'string', 'in:en,ar']]);

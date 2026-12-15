@@ -18,6 +18,7 @@ use App\Services\JournalService;
 use App\Services\MovingAverageCostingService;
 use App\Services\PaymentRecorderService;
 use App\Services\SaleOverpaymentService;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -271,10 +272,6 @@ class SaleController extends Controller
 
         $data = $request->validated();
 
-        if ($sale->is_opening_balance) {
-            return $this->updateOpeningBalance($sale, $data);
-        }
-
         $tax = LineTax::compute($data['lines'], (float) ($data['vat_rate'] ?? 0));
 
         $subtotal    = $tax['subtotal'];
@@ -367,43 +364,6 @@ class SaleController extends Controller
     }
 
     /**
-     * Correct a customer's opening balance from the Sales screen.
-     *
-     * The amount was owed before the company started using the app, so
-     * it is booked against Owner's Equity exactly as the Opening Balance
-     * screen books it, never as a sale: no revenue, no VAT, no lines.
-     * Correcting it through the normal invoice path used to turn the
-     * whole balance into Sales Revenue (audit F1).
-     */
-    private function updateOpeningBalance(Sale $sale, array $data): RedirectResponse
-    {
-        $total = LineTax::compute($data['lines'], (float) ($data['vat_rate'] ?? 0))['total'];
-
-        // Through the cash guard: a walk-in opening balance corrected below
-        // what was paid hands the extra back from the cash box (F3, F7).
-        $this->cash->run((int) $sale->company_id, function () use ($sale, $data, $total) {
-            $this->journal->reverseEntriesFor($sale);
-
-            $sale->update([
-                'customer_id' => $data['customer_id'],
-                'date'        => $data['date'],
-                'subtotal'    => $total,
-                'vat_rate'    => 0,
-                'vat_amount'  => 0,
-                'withholding_amount' => 0,
-                'amount'      => $total,
-                'due_date'    => array_key_exists('due_date', $data) ? $data['due_date'] : $sale->due_date,
-            ]);
-
-            $this->journal->postOpeningBalanceReceivable($sale->fresh());
-
-            $this->overpayments->settle($sale->fresh());
-        }, 'amount', 'errors.cash_not_enough_edit');
-
-        return back()->with('success', 'Sale updated.');
-    }
-
-    /**
      * Delete a sale entirely, including every payment recorded
      * against it. The frontend has already shown exactly what will
      * be deleted and required explicit confirmation before this
@@ -412,6 +372,7 @@ class SaleController extends Controller
     public function destroy(Sale $sale): RedirectResponse
     {
         $this->authorizeDelete();
+        OpeningBalanceDocument::refuseChange($sale);
 
         if ($sale->returns()->exists()) {
             return back()->with('error', __('errors.sale_has_returns'));

@@ -1075,8 +1075,12 @@ function saleItemsLabel(sale) {
                     <div>
                         <span class="amt">{{ currency }} {{ money(sale.amount) }}</span>
                         <button v-if="canReturn(sale)" type="button" class="btn btn-ghost btn-sm" @click="openReturn(sale)">{{ t('returnBtn') }}</button>
-                        <button type="button" class="btn btn-ghost btn-sm" :disabled="sale.returns?.length > 0" :title="sale.returns?.length > 0 ? t('returnLockedHint') : ''" @click="startEdit(sale)">{{ t('editBtn') }}</button>
-                        <button v-if="canDelete" type="button" class="btn btn-ghost btn-sm" style="color: var(--color-danger);" :disabled="sale.returns?.length > 0" :title="sale.returns?.length > 0 ? t('returnLockedHint') : ''" @click="confirmDelete(sale)">{{ t('deleteBtn') }}</button>
+                        <!-- An opening balance line is corrected on Settings > Opening Balance only. -->
+                        <template v-if="!sale.is_opening_balance">
+                            <button type="button" class="btn btn-ghost btn-sm" :disabled="sale.returns?.length > 0" :title="sale.returns?.length > 0 ? t('returnLockedHint') : ''" @click="startEdit(sale)">{{ t('editBtn') }}</button>
+                            <button v-if="canDelete" type="button" class="btn btn-ghost btn-sm" style="color: var(--color-danger);" :disabled="sale.returns?.length > 0" :title="sale.returns?.length > 0 ? t('returnLockedHint') : ''" @click="confirmDelete(sale)">{{ t('deleteBtn') }}</button>
+                        </template>
+                        <Link v-else :href="route('app.opening-balance.index')" class="btn btn-ghost btn-sm">{{ t('ob_edit_in_settings') }}</Link>
                     </div>
                 </div>
 

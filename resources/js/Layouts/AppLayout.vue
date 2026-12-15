@@ -44,6 +44,7 @@ import QuickRecordSheet from '@/Components/App/QuickRecordSheet.vue';
 import MenuSheet from '@/Components/App/MenuSheet.vue';
 import SettingsSheet from '@/Components/App/SettingsSheet.vue';
 import FeedbackModal from '@/Components/App/FeedbackModal.vue';
+import OpeningBalancePrompt from '@/Components/App/OpeningBalancePrompt.vue';
 import axios from 'axios';
 import { QUICK_RECORD_ACTIONS } from '@/constants/quickRecordActions';
 import { REPORTS } from '@/constants/reports';
@@ -131,6 +132,8 @@ const companyName = computed(() => {
 const quickRecordOpen = ref(false);
 const menuOpen        = ref(false);
 const settingsOpen    = ref(false);
+
+const TUTORIALS_URL = 'https://www.youtube.com/playlist?list=PLInHv_zdcbRY';
 
 // Questions & Recommendations (top-bar button). `feedbackUnread` is the
 // number of replies from the super admin this user has not read yet; it
@@ -276,17 +279,36 @@ watch(() => page.props.flash, (flash) => {
                         <AppIcon :name="isDark ? 'sun' : 'moon'" />
                     </button>
 
-                    <!-- Questions & Recommendations / أسئلة و توصيات -->
+                    <!-- Questions & Recommendations / أسئلة و توصيات.
+                         The name is on the button so people find it:
+                         the full name on wide screens, a short one on
+                         phones. -->
                     <button
                         type="button"
-                        class="theme-toggle feedback-btn"
+                        class="header-pill feedback-btn"
                         :aria-label="t('feedback_title')"
                         :title="t('feedback_title')"
                         @click="feedbackOpen = true"
                     >
                         <AppIcon name="feedback" />
+                        <span class="header-pill__wide">{{ t('feedback_title') }}</span>
+                        <span class="header-pill__narrow">{{ t('feedback_short') }}</span>
                         <span v-if="feedbackUnread > 0" class="feedback-btn__dot" aria-hidden="true"></span>
                     </button>
+
+                    <!-- Tutorials: the video playlist, in a new tab.
+                         Icon only on phones, where the bar is full. -->
+                    <a
+                        :href="TUTORIALS_URL"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="header-pill tutorials-btn"
+                        :aria-label="t('tutorials_label')"
+                        :title="t('tutorials_label')"
+                    >
+                        <AppIcon name="video" />
+                        <span class="header-pill__wide">{{ t('tutorials_label') }}</span>
+                    </a>
 
                     <button type="button" class="avatar" @click="menuOpen = true" :aria-label="t('nav_menu')">
                         {{ avatarInitials }}
@@ -414,6 +436,7 @@ watch(() => page.props.flash, (flash) => {
         <MenuSheet v-model:open="menuOpen" />
         <SettingsSheet v-model:open="settingsOpen" />
         <FeedbackModal v-model:open="feedbackOpen" v-model:unread="feedbackUnread" :email="auth?.user?.email ?? ''" />
+        <OpeningBalancePrompt />
 
         <!-- ── Flash toast ─────────────────────────────────────── -->
         <div class="toast-stack">
@@ -427,7 +450,43 @@ watch(() => page.props.flash, (flash) => {
 </template>
 
 <style scoped>
-.feedback-btn { position: relative; }
+/* Questions and Tutorials: round like the theme button, with a
+   name beside the icon. */
+.header-pill {
+    position: relative;
+    height: 38px;
+    min-width: 38px;
+    padding: 0 10px;
+    border-radius: var(--radius-pill);
+    border: 1.5px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text-secondary);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font: inherit; font-size: 12.5px; font-weight: 600;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+}
+.header-pill:hover { border-color: var(--color-primary); color: var(--color-primary); }
+.header-pill :deep(svg) { width: 18px; height: 18px; flex-shrink: 0; }
+.header-pill__narrow { display: none; }
+.tutorials-btn { padding: 0; width: 38px; }
+
+@media (max-width: 767px) {
+    .header-pill { height: 32px; min-width: 32px; padding: 0 9px; border-width: 1px; font-size: 12px; }
+    .header-pill :deep(svg) { width: 16px; height: 16px; }
+    .header-pill__wide { display: none; }
+    .header-pill__narrow { display: inline; }
+    /* Phones: the questions button is its short name alone, so the
+       bar still has room for the app name. */
+    .feedback-btn :deep(svg) { display: none; }
+    .tutorials-btn { width: 32px; padding: 0; }
+}
+
+@media (min-width: 768px) {
+    .tutorials-btn { width: auto; padding: 0 12px; }
+}
+
 .feedback-btn__dot {
     position: absolute;
     top: 1px;

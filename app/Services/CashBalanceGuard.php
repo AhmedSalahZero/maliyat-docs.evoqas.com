@@ -6,6 +6,7 @@ use App\Models\Account;
 use App\Models\Company;
 use App\Models\OpeningBalance;
 use App\Support\FinancialRules;
+use App\Support\OpeningBalanceWindow;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -38,9 +39,9 @@ use Illuminate\Validation\ValidationException;
 //
 //  The refusal ends with how money gets into that account: a customer
 //  collection, money from a partner, or (for a company admin, the only
-//  one who can enter it) the opening balance, while the company has not
-//  posted one. A posted opening balance is read-only, so it is not
-//  offered then, even for an account entered as zero.
+//  one who can enter it) the opening balance, while it can still be
+//  entered or corrected: six months from the day the company was
+//  created (OpeningBalanceWindow, decision 2026-12-15).
 // ══════════════════════════════════════════════════════════════════
 class CashBalanceGuard
 {
@@ -53,15 +54,16 @@ class CashBalanceGuard
      * @template T
      *
      * @param  callable(): T  $work
-     * @param  string  $field  The form field the refusal is shown on.
+     * @param  string|array<string,string>  $field  The form field the refusal is shown on, or one per account (cash, bank, wallet).
      * @param  string  $message  Translation key of the cash box refusal (deletes have their own); the bank's is the same key with bank_.
+     * @param  bool  $suggestOpening  False on the opening balance page itself, where "correct the opening cash" points back at the screen in use.
      * @return T
      *
      * @throws ValidationException
      */
-    public function run(int $companyId, callable $work, string $field = 'amount', string $message = 'errors.cash_not_enough'): mixed
+    public function run(int $companyId, callable $work, string|array $field = 'amount', string $message = 'errors.cash_not_enough', bool $suggestOpening = true): mixed
     {
-        return DB::transaction(function () use ($companyId, $work, $field, $message) {
+        return DB::transaction(function () use ($companyId, $work, $field, $message, $suggestOpening) {
             // First statement of the transaction: the read snapshot is
             // taken after the lock, so the balance read below includes
             // everything a request that held the lock before committed.
@@ -75,7 +77,7 @@ class CashBalanceGuard
                 $available = $this->shortfall($companyId, $code, $lastLineBefore);
 
                 if ($available) {
-                    $this->refuse($companyId, $account, $available, $field, $message);
+                    $this->refuse($companyId, $account, $available, $field, $message, $suggestOpening);
                 }
             }
 
@@ -88,8 +90,10 @@ class CashBalanceGuard
      *
      * @throws ValidationException
      */
-    private function refuse(int $companyId, string $account, array $available, string $field, string $message): never
+    private function refuse(int $companyId, string $account, array $available, string|array $field, string $message, bool $suggestOpening): never
     {
+        $field = is_array($field) ? ($field[$account] ?? reset($field)) : $field;
+
         // No amount at all can be paid on that date: do not suggest
         // lowering it.
         if ($message === 'errors.cash_not_enough' && $available['available'] <= FinancialRules::AMOUNT_TOLERANCE) {
@@ -103,9 +107,10 @@ class CashBalanceGuard
 
         // The opening balance screen has no wallet line, so it is never
         // offered for the wallet.
-        $offerOpening = $account !== 'wallet'
+        $offerOpening = $suggestOpening
+            && $account !== 'wallet'
             && auth()->user()?->isCompanyAdmin() === true
-            && ! $this->openingBalancePosted($companyId);
+            && $this->openingBalanceCanHelp($companyId, $available['date']);
         $ways = $offerOpening ? "errors.{$account}_ways_opening" : "errors.{$account}_ways";
         $params = ['date' => $available['date'], 'available' => number_format($available['available'], 2)];
         $text = __($message, $params).' '.__($ways, $params);
@@ -115,9 +120,22 @@ class CashBalanceGuard
         throw ValidationException::withMessages([$field => $text]);
     }
 
-    private function openingBalancePosted(int $companyId): bool
+    /** The opening balance can still be entered or corrected (six months from the company's creation). */
+    /**
+     * Raising the opening cash or bank only helps on or after the opening
+     * date: a day before it is short whatever the opening figure is.
+     */
+    private function openingBalanceCanHelp(int $companyId, string $shortDay): bool
     {
-        return OpeningBalance::query()->where('company_id', $companyId)->first()?->isPosted() === true;
+        $company = Company::query()->find($companyId);
+
+        if ($company === null || ! OpeningBalanceWindow::isOpen($company)) {
+            return false;
+        }
+
+        $header = OpeningBalance::query()->where('company_id', $companyId)->first();
+
+        return ! $header?->isPosted() || $shortDay >= $header->opening_date->toDateString();
     }
 
     /**

@@ -143,9 +143,11 @@ class ReviewCoverageTest extends TestCase
             ->where('journal_entries.source_type', EquipmentPurchase::class)->where('journal_entries.source_id', $van->id)
             ->where('accounts.code', '5100')->sum(DB::raw('journal_lines.debit - journal_lines.credit'));
 
-        $this->ok('PUT', "/app/equipment-purchases/{$van->id}", [
-            'vendor_id' => $van->vendor_id, 'category_id' => $van->category_id, 'name' => 'Delivery Van',
-            'qty' => 1, 'unit_price' => 36000, 'date' => '2024-01-01',
+        // Corrected on the Opening Balance screen (2026-12-15): the
+        // depreciation before the app is shown as it is (12,000) and left.
+        $this->ok('PUT', "/app/opening-balance/equipment/{$van->id}", [
+            'category_id' => $van->category_id, 'name' => 'Delivery Van',
+            'amount' => 36000, 'date' => '2024-01-01', 'accumulated_depreciation' => 12000,
         ]);
 
         $fresh = EquipmentPurchase::find($van->id);

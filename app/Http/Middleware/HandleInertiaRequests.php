@@ -51,6 +51,9 @@ class HandleInertiaRequests extends Middleware
 
             'locale' => app()->getLocale(),
 
+            // The reminder to enter the opening balance (AppLayout).
+            'openingBalancePrompt' => fn () => $this->openingBalancePrompt($request),
+
             'translations' => [
                 'auth' => Lang::get('auth'),
             ],
@@ -123,6 +126,39 @@ class HandleInertiaRequests extends Middleware
             // returns at least ['trading'], even for older companies
             // with a null column — see Company::businessTypes().
             'business_types'  => $company->businessTypes(),
+        ];
+    }
+
+    /**
+     * Shown to a company admin whose company has not posted an opening
+     * balance yet, while it can still be entered (six months from the
+     * company's creation), until they tick "Do not show this again".
+     *
+     * @return array{show: bool, last_day: ?string}
+     */
+    private function openingBalancePrompt(Request $request): array
+    {
+        $user = $request->user();
+
+        if (! $user?->company_id || ! $user->isCompanyAdmin() || $user->opening_balance_prompt_dismissed_at !== null) {
+            return ['show' => false, 'last_day' => null];
+        }
+
+        $company = \App\Models\Company::query()->find($user->company_id);
+
+        if (! $company || ! \App\Support\OpeningBalanceWindow::isOpen($company)) {
+            return ['show' => false, 'last_day' => null];
+        }
+
+        $posted = \App\Models\OpeningBalance::query()
+            ->withoutGlobalScopes()
+            ->where('company_id', $company->id)
+            ->where('status', 'posted')
+            ->exists();
+
+        return [
+            'show'     => ! $posted,
+            'last_day' => \App\Support\OpeningBalanceWindow::lastDay($company)->toDateString(),
         ];
     }
 }

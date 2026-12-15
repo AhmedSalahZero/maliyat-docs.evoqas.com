@@ -467,6 +467,12 @@ describe('deleting and returns', () => {
         expect(find(withSale({ is_opening_balance: true }), 'Apply quantity return')).toBeUndefined()
     })
 
+    test('an opening-balance sale links to the opening balance page, without promising an edit', () => {
+        const w = withSale({ is_opening_balance: true })
+        const link = w.findAll('a').find((a) => a.attributes('href') === '/app.opening-balance.index')
+        expect(link.text()).toBe('See in Opening Balance')
+    })
+
     test('a recorded return can be deleted by an admin only, after asking', async () => {
         const returns = [{ id: 8, date: '2026-11-25', amount: 100, refund_amount: 100, refund_method: 'cash' }]
         const w = withSale({ returns })

@@ -33,7 +33,7 @@ use Tests\TestCase;
 //    3.1 recurring expenses reach the ledger
 //    3.2 a custody is settled once
 //    3.3 opening stock/equipment is not an unpaid bill
-//    4.1 opening-balance reset never deletes real payments
+//    4.1 removing an opening line never deletes real payments
 //    4.2 opening equipment keeps the depreciation it already had
 //    4.3 production labour accrued (2200) clears across months
 //    4.6 customer overpayments are credit, never revenue
@@ -272,9 +272,11 @@ class AuditRoundTwoFixesTest extends TestCase
         $this->assertSame(0, $stock->payments()->count());
     }
 
-    // ══ 4.1 Reset keeps real payments ════════════════════════════
+    // ══ 4.1 Removing an opening line keeps real payments ═══════════
+    //  "Clear and redo" was replaced by line-by-line corrections
+    //  (2026-12-15); the same rule now applies to removing one line.
 
-    public function test_4_1_reset_is_refused_while_real_payments_exist_against_the_opening_balance(): void
+    public function test_4_1_an_opening_customer_with_real_payments_cannot_be_removed(): void
     {
         $this->postOpeningBalance(['customers' => [['customer_id' => $this->customer->id, 'amount' => 500]]]);
 
@@ -286,15 +288,17 @@ class AuditRoundTwoFixesTest extends TestCase
         Cache::flush();
 
         $payment = Payment::query()->where('is_opening_balance', false)->firstOrFail();
+        $remove = route('app.opening-balance.lines.destroy', ['kind' => 'customers', 'id' => $receivable->id]);
 
-        $this->delete(route('app.opening-balance.reset'))->assertSessionHas('error');
+        $this->delete($remove)->assertSessionHasErrors('amount');
 
         $this->assertNotNull($payment->fresh(), 'The real collection survives');
         $this->assertEquals(200.0, $this->ledger(Account::CASH));
 
-        // Remove it deliberately first — then the reset is allowed.
+        // Remove it deliberately first — then the line can go.
         $this->delete("/app/payments/{$payment->id}")->assertSessionHasNoErrors();
-        $this->delete(route('app.opening-balance.reset'))->assertSessionMissing('error');
+        Cache::flush();
+        $this->delete($remove)->assertSessionHasNoErrors();
 
         $this->assertSame(0, Sale::query()->where('is_opening_balance', true)->count());
     }
@@ -304,6 +308,9 @@ class AuditRoundTwoFixesTest extends TestCase
     public function test_4_2_opening_equipment_brings_its_past_depreciation_and_resumes_from_the_opening_month(): void
     {
         $category = Category::query()->equipmentKind()->firstOrFail();
+        // Posted in the opening month: no month of the app is due yet, so
+        // the asset holds only its depreciation from before the app.
+        $this->travelTo(Carbon::parse('2026-09-15'));
 
         $this->postOpeningBalance([
             'equipment' => [['name' => 'Oven', 'category_id' => $category->id, 'amount' => 12000, 'date' => '2024-09-10']],
@@ -329,6 +336,7 @@ class AuditRoundTwoFixesTest extends TestCase
     public function test_4_2_a_depreciation_figure_the_user_knows_is_used_as_given(): void
     {
         $category = Category::query()->equipmentKind()->firstOrFail();
+        $this->travelTo(Carbon::parse('2026-09-15'));
 
         $this->postOpeningBalance([
             'equipment' => [['name' => 'Car', 'category_id' => $category->id, 'amount' => 300000,

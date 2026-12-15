@@ -257,18 +257,24 @@ class OpeningBalanceTest extends TestCase
         $this->assertSame(0, OpeningBalance::count());
     }
 
-    public function test_an_employee_cannot_reset_one_either(): void
+    public function test_an_employee_cannot_remove_a_line_either(): void
     {
+        $customer = Customer::create(['name' => 'Acme', 'company_id' => $this->company->id]);
+        $this->submit(['customers' => [['customer_id' => $customer->id, 'amount' => 500]]])->assertSessionHasNoErrors();
+        $sale = Sale::firstOrFail();
+
         $employee = User::factory()->employee($this->company)->create();
 
         $this->actingAs($employee)
-            ->delete(route('app.opening-balance.reset'))
+            ->delete(route('app.opening-balance.lines.destroy', ['kind' => 'customers', 'id' => $sale->id]))
             ->assertForbidden();
+
+        $this->assertNotNull($sale->fresh());
     }
 
     // ── Posting twice ────────────────────────────────────────────
 
-    public function test_resetting_clears_everything_and_reopens_the_form(): void
+    public function test_a_posted_opening_balance_is_not_posted_again(): void
     {
         $customer = Customer::create(['name' => 'Acme', 'company_id' => $this->company->id]);
 
@@ -278,15 +284,7 @@ class OpeningBalanceTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->assertSame(1, Sale::count());
-
-        $this->actingAs($this->admin)
-            ->delete(route('app.opening-balance.reset'))
-            ->assertRedirect();
-
-        $this->assertSame(0, Sale::count(), 'Reset should remove the opening-balance documents.');
-        $this->assertSame(0, Payment::where('is_opening_balance', true)->count());
-
-        $header = OpeningBalance::first();
-        $this->assertTrue($header === null || ! $header->isPosted(), 'The form should be open for entry again.');
+        $this->assertTrue(OpeningBalance::firstOrFail()->isPosted());
+        $this->assertSame(1, Payment::where('is_opening_balance', true)->count());
     }
 }

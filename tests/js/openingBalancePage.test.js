@@ -1,9 +1,10 @@
 // ══════════════════════════════════════════════════════════════════
 //  openingBalancePage.test.js — Settings › Opening balance
 //
-//  The one-time entry of what the business had on day one: cash,
-//  bank, customers owing, suppliers owed, stock, equipment. Posted
-//  view is read-only; reset (admin) asks first.
+//  The entry of what the business had on day one: cash, bank,
+//  customers owing, suppliers owed, stock, equipment. Once posted, an
+//  admin corrects, adds or deletes one line at a time while the six
+//  months after the company was created last.
 // ══════════════════════════════════════════════════════════════════
 import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
@@ -127,37 +128,136 @@ describe('entering', () => {
 describe('after posting', () => {
     const posted = (over = {}) => open({
         header: header({ status: 'posted', cash_amount: 5000, bank_amount: 20000 }),
-        lines: { customers: [{ name: 'Salma', amount: 700 }], suppliers: [], inventory: [], equipment: [] }, ...over,
+        lines: { customers: [{ id: 7, customer_id: 1, customer_name: 'Salma', amount: 700, paid: 0 }], suppliers: [], inventory: [], equipment: [] },
+        lastDay: '2027-06-14', windowOpen: true,
+        ...over,
     })
 
-    test('shows the saved cash and bank, a notice, and no form', () => {
+    test('shows the saved cash and bank, the last day, and no form until a line is opened', () => {
         const w = posted()
         const text = w.text()
         expect(text).toContain('EGP 5,000.00')
         expect(text).toContain('EGP 20,000.00')
+        expect(w.find('.ob-window').text()).toContain('until 14 Jun 2027')
         expect(w.find('form').exists()).toBe(false)
     })
 
-    test('only sections that have lines are shown', () => {
-        expect(posted().findAll('.ob-section')).toHaveLength(2) // cash/bank + customers
+    test('an admin sees every section, to add lines; others only those with lines', () => {
+        expect(posted().findAll('.ob-section').filter((c) => c.isVisible())).toHaveLength(5)
+        expect(posted({ canManage: false }).findAll('.ob-section').filter((c) => c.isVisible())).toHaveLength(2)
     })
 
-    test('Reset asks first, then deletes', async () => {
+    test('Edit opens the line with its values and Save sends only that line', async () => {
         const w = posted()
-        await btn(w, 'Clear and redo').trigger('click')
+        await w.find('.ob-line .btn-ghost').trigger('click')
+        expect(state(w).lineForm.amount).toBe(700)
+        state(w).lineForm.amount = 650
+        await w.find('.ob-modal form').trigger('submit')
+        expect(saved.at(-1)).toMatchObject({ method: 'put', url: '/app.opening-balance.lines.update?kind=customers&id=7', data: { customer_id: 1, amount: 650 } })
+    })
+
+    test('Add opens an empty line and posts it', async () => {
+        const w = posted()
+        await btn(w, '+ Add supplier').trigger('click')
+        Object.assign(state(w).lineForm, { vendor_id: 2, amount: 300 })
+        await w.find('.ob-modal form').trigger('submit')
+        expect(saved.at(-1)).toMatchObject({ method: 'post', url: '/app.opening-balance.lines.store?kind=suppliers', data: { vendor_id: 2, amount: 300 } })
+    })
+
+    test('cash and bank are corrected together', async () => {
+        const w = posted()
+        await w.find('.ob-section-head .btn-ghost').trigger('click')
+        expect(state(w).lineForm).toMatchObject({ cash_amount: 5000, bank_amount: 20000 })
+        await w.find('.ob-modal form').trigger('submit')
+        expect(saved.at(-1)).toMatchObject({ method: 'put', url: '/app.opening-balance.cash-bank' })
+    })
+
+    test('a customer who already paid keeps the name; only the amount can change', async () => {
+        const w = posted({ lines: { customers: [{ id: 7, customer_id: 1, customer_name: 'Salma', amount: 700, paid: 200 }], suppliers: [], inventory: [], equipment: [] } })
+        await w.find('.ob-line .btn-ghost').trigger('click')
+        expect(w.find('.ob-modal').text()).toContain('Already paid: EGP 200.00')
+        expect(w.find('.ob-modal .combo').exists()).toBe(false)
+    })
+
+    test('a paid customer: the payments are listed in the Edit window, outside the line form', async () => {
+        const payments = [{ id: 31, date: '2026-02-01', amount: 200, method: 'cash', payment_channel_id: null }]
+        const w = posted({ lines: { customers: [{ id: 7, customer_id: 1, customer_name: 'Salma', amount: 700, paid: 200, payments }], suppliers: [], inventory: [], equipment: [] } })
+        await w.find('.ob-line .btn-ghost').trigger('click')
+        const panel = w.find('.ob-modal .edit-payments')
+        expect(panel.exists()).toBe(true)
+        expect(panel.text()).toContain('EGP 200.00')
+        expect(w.find('.ob-modal form .edit-payments').exists()).toBe(false)
+    })
+
+    test('once the payment is removed and the page reloads, the name can be changed again', async () => {
+        const paidRow = { id: 7, customer_id: 1, customer_name: 'Salma', amount: 700, paid: 200, payments: [{ id: 31, date: '2026-02-01', amount: 200, method: 'cash' }] }
+        const w = posted({ lines: { customers: [paidRow], suppliers: [], inventory: [], equipment: [] } })
+        await w.find('.ob-line .btn-ghost').trigger('click')
+        expect(w.find('.ob-modal form select').exists()).toBe(false)
+        await w.setProps({ lines: { customers: [{ ...paidRow, paid: 0, payments: [] }], suppliers: [], inventory: [], equipment: [] } })
+        expect(w.find('.ob-modal form select').exists()).toBe(true)
+        expect(w.find('.ob-modal .edit-payments').exists()).toBe(false)
+    })
+
+    test('a refused quick add does not leave the picker locked for the next line', async () => {
+        axios.post.mockRejectedValueOnce({ response: { status: 422, data: { errors: { name: ['taken'] } } } })
+        const w = posted()
+        await btn(w, '+ Add customer').trigger('click')
+        await w.findComponent({ name: 'ComboSelect' }).vm.$emit('create', 'Salma')
+        await flushPromises()
+        expect(state(w).creatingCustomer).toBe(null)
+    })
+
+    test('a second Delete while the first is still running sends nothing', async () => {
+        const w = posted()
+        await w.find('.ob-delete').trigger('click')
+        await w.find('.confirm-dialog .btn-danger').trigger('click')
+        await w.find('.ob-delete').trigger('click')
+        expect(w.find('.ob-delete').attributes('disabled')).toBeDefined()
+        expect(router.delete).toHaveBeenCalledTimes(1)
+        router.delete.mock.calls[0][1].onFinish()
+        await w.vm.$nextTick()
+        expect(w.find('.ob-delete').attributes('disabled')).toBeUndefined()
+    })
+
+    test('Delete asks first, then deletes that line', async () => {
+        const w = posted()
+        await w.find('.ob-delete').trigger('click')
         expect(router.delete).not.toHaveBeenCalled()
         await w.find('.confirm-dialog .btn-danger').trigger('click')
-        expect(router.delete).toHaveBeenCalledWith('/app.opening-balance.reset', { preserveScroll: true })
+        expect(router.delete).toHaveBeenCalledWith('/app.opening-balance.lines.destroy?kind=customers&id=7', expect.objectContaining({ preserveScroll: true }))
     })
 
     test('cancelling the question deletes nothing', async () => {
         const w = posted()
-        await btn(w, 'Clear and redo').trigger('click')
+        await w.find('.ob-delete').trigger('click')
         await w.find('.confirm-dialog .btn-ghost').trigger('click')
         expect(router.delete).not.toHaveBeenCalled()
     })
 
-    test('someone who cannot manage has no Reset button', () => {
-        expect(btn(posted({ canManage: false }), 'Clear and redo')).toBeUndefined()
+    test('someone who cannot manage has no Edit or Delete', () => {
+        const w = posted({ canManage: false })
+        expect(w.find('.ob-line-actions').exists()).toBe(false)
+        expect(btn(w, 'Edit')).toBeUndefined()
+    })
+
+    test('after the six months nothing can be changed', () => {
+        const w = posted({ windowOpen: false })
+        expect(w.find('.ob-line-actions').exists()).toBe(false)
+        expect(btn(w, 'Edit')).toBeUndefined()
+        expect(w.find('.ob-window--closed').text()).toContain('14 Jun 2027')
+    })
+})
+
+describe('the first entry', () => {
+    test('the date cannot be after the first thing recorded, and says so', () => {
+        const w = open({ firstActivityDate: '2025-12-20', lastDay: '2027-06-14' })
+        expect(w.find('input[type=date]').attributes('max')).toBe('2025-12-20')
+        expect(w.text()).toContain('Must be 20 Dec 2025 or earlier')
+    })
+
+    test('after the six months the form is gone', () => {
+        const w = open({ windowOpen: false, lastDay: '2026-06-14' })
+        expect(w.find('input[type=date]').exists()).toBe(false)
     })
 })

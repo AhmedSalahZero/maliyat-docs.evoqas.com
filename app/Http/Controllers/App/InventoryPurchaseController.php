@@ -15,6 +15,7 @@ use App\Services\JournalService;
 use App\Services\MovingAverageCostingService;
 use App\Services\PaymentRecorderService;
 use App\Support\LineTax;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -206,19 +207,6 @@ class InventoryPurchaseController extends Controller
 
         $data = $request->validated();
 
-        // Opening stock was already owned on day one: no supplier, no
-        // VAT, booked against Owner's Equity (audit F1). It keeps the
-        // system "Opening Balance" vendor the Opening Balance screen
-        // gave it, so it never shows as a bill anyone is owed.
-        if ($inventoryPurchase->is_opening_balance) {
-            $data['vendor_id'] = $inventoryPurchase->vendor_id;
-            $data['vat_rate']  = 0;
-            $data['lines']     = array_map(
-                fn (array $line) => array_merge($line, ['vat_rate' => 0, 'withholding_rate' => 0]),
-                array_values($data['lines'])
-            );
-        }
-
         $tax = LineTax::compute($data['lines'], (float) ($data['vat_rate'] ?? 0));
 
         $subtotal    = $tax['subtotal'];
@@ -255,11 +243,7 @@ class InventoryPurchaseController extends Controller
             $this->createLines($inventoryPurchase, $data['lines'], $tax['lines']);
 
             $fresh = $inventoryPurchase->fresh();
-            if ($fresh->is_opening_balance) {
-                $this->journal->postOpeningBalanceInventory($fresh);
-            } else {
-                $this->journal->postInventoryPurchaseInvoice($fresh);
-            }
+            $this->journal->postInventoryPurchaseInvoice($fresh);
 
             // Recalculate from whichever is earlier, across every
             // item on the old lines OR the new lines — see the
@@ -289,6 +273,7 @@ class InventoryPurchaseController extends Controller
     public function destroy(InventoryPurchase $inventoryPurchase): RedirectResponse
     {
         $this->authorizeDelete();
+        OpeningBalanceDocument::refuseChange($inventoryPurchase);
 
         if ($inventoryPurchase->returns()->exists()) {
             return back()->with('error', __('errors.purchase_has_returns'));
@@ -375,13 +360,6 @@ class InventoryPurchaseController extends Controller
                 'withholding_rate'   => $tax['withholding_rate'],
                 'withholding_amount' => $tax['withholding_amount'],
             ]);
-
-            // Opening stock is counted in the base unit (audit F2), so its
-            // lines say nothing about how the item is bought: correcting
-            // it must not turn a carton of 24 into a single piece.
-            if ($purchase->is_opening_balance) {
-                continue;
-            }
 
             // Remember this UOM definition on the item itself, so the
             // NEXT purchase of it pre-fills automatically instead of

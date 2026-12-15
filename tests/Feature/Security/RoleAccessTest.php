@@ -223,7 +223,7 @@ class RoleAccessTest extends TestCase
 
         $this->actingAs($employee)->patch('/app/profile/business-types', ['business_types' => ['production']])->assertForbidden();
         $this->actingAs($employee)->post('/app/opening-balance', ['opening_date' => '2026-01-01', 'cash_amount' => 1000])->assertForbidden();
-        $this->actingAs($employee)->delete('/app/opening-balance')->assertForbidden();
+        $this->actingAs($employee)->put('/app/opening-balance/cash-bank', ['cash_amount' => 1000, 'bank_amount' => 0])->assertForbidden();
 
         $this->assertSame($before, $this->company->fresh()->business_types);
     }

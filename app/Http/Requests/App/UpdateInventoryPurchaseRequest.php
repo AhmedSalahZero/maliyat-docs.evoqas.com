@@ -9,6 +9,7 @@ use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Models\InventoryPurchase;
 use App\Services\StockTimeline;
 use App\Support\FinancialRules;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -19,6 +20,13 @@ class UpdateInventoryPurchaseRequest extends FormRequest
     public function authorize(): bool
     {
         return (bool) $this->user()?->company_id;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        // An opening balance line is corrected on the Opening Balance
+        // screen only (decision 2026-12-15).
+        OpeningBalanceDocument::refuseChange($this->route('inventoryPurchase'));
     }
 
     public function rules(): array

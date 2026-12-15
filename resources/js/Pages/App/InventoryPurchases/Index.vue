@@ -702,8 +702,12 @@ function onConfirmDialogConfirm() {
                     <div>
                         <span class="amt">{{ currency }} {{ money(purchase.amount) }}</span>
                         <button v-if="canReturn(purchase)" type="button" class="btn btn-ghost btn-sm" @click="openReturn(purchase)">{{ t('returnBtn') }}</button>
-                        <button type="button" class="btn btn-ghost btn-sm" :disabled="purchase.returns?.length > 0" :title="purchase.returns?.length > 0 ? t('returnLockedHint') : ''" @click="startEdit(purchase)">{{ t('editBtn') }}</button>
-                        <button v-if="canDelete" type="button" class="btn btn-ghost btn-sm" style="color: var(--color-danger);" :disabled="purchase.returns?.length > 0" :title="purchase.returns?.length > 0 ? t('returnLockedHint') : ''" @click="confirmDelete(purchase)">{{ t('deleteBtn') }}</button>
+                        <!-- An opening balance line is corrected on Settings > Opening Balance only. -->
+                        <template v-if="!purchase.is_opening_balance">
+                            <button type="button" class="btn btn-ghost btn-sm" :disabled="purchase.returns?.length > 0" :title="purchase.returns?.length > 0 ? t('returnLockedHint') : ''" @click="startEdit(purchase)">{{ t('editBtn') }}</button>
+                            <button v-if="canDelete" type="button" class="btn btn-ghost btn-sm" style="color: var(--color-danger);" :disabled="purchase.returns?.length > 0" :title="purchase.returns?.length > 0 ? t('returnLockedHint') : ''" @click="confirmDelete(purchase)">{{ t('deleteBtn') }}</button>
+                        </template>
+                        <Link v-else :href="route('app.opening-balance.index')" class="btn btn-ghost btn-sm">{{ t('ob_edit_in_settings') }}</Link>
                     </div>
                 </div>
 

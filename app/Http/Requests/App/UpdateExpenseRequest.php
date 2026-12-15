@@ -4,6 +4,7 @@ namespace App\Http\Requests\App;
 
 use App\Http\Requests\Concerns\GuardsDocumentDate;
 use App\Support\FinancialRules;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -20,6 +21,13 @@ class UpdateExpenseRequest extends FormRequest
     public function authorize(): bool
     {
         return (bool) $this->user()?->company_id;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        // An opening balance line is corrected on the Opening Balance
+        // screen only (decision 2026-12-15).
+        OpeningBalanceDocument::refuseChange($this->route('expense'));
     }
 
     public function rules(): array

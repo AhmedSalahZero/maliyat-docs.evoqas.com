@@ -5,6 +5,7 @@ namespace App\Http\Requests\App;
 use App\Http\Requests\Concerns\GuardsDocumentDate;
 use App\Http\Requests\Concerns\GuardsDocumentTotal;
 use App\Support\FinancialRules;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -38,6 +39,9 @@ class UpdateEquipmentPurchaseRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
+        // An opening balance line is corrected on the Opening Balance
+        // screen only (decision 2026-12-15).
+        OpeningBalanceDocument::refuseChange($this->route('equipmentPurchase'));
         $this->merge(['qty' => $this->qty ?: 1]);
     }
 

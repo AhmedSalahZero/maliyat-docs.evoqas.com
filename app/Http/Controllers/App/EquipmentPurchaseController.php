@@ -5,18 +5,16 @@ namespace App\Http\Controllers\App;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\App\StoreEquipmentPurchaseRequest;
 use App\Http\Requests\App\UpdateEquipmentPurchaseRequest;
-use App\Models\Account;
 use App\Models\Category;
 use App\Models\EquipmentPurchase;
-use App\Models\OpeningBalance;
 use App\Models\PaymentChannel;
 use App\Models\Vendor;
 use App\Services\CashBalanceGuard;
 use App\Services\DepreciationService;
 use App\Services\JournalService;
-use App\Services\OpeningBalanceService;
 use App\Services\PaymentRecorderService;
 use App\Support\FinancialRules;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -52,7 +50,6 @@ class EquipmentPurchaseController extends Controller
         private readonly PaymentRecorderService $paymentRecorder,
         private readonly JournalService $journal,
         private readonly DepreciationService $depreciation,
-        private readonly OpeningBalanceService $openingBalances,
         private readonly CashBalanceGuard $cash,
     ) {}
 
@@ -69,6 +66,7 @@ class EquipmentPurchaseController extends Controller
             ->paginate(20)
             ->through(fn (EquipmentPurchase $purchase) => [
                 'id'             => $purchase->id,
+                'is_opening_balance' => (bool) $purchase->is_opening_balance,
                 'date'           => $purchase->date->toDateString(),
                 'due_date'    => $purchase->due_date?->toDateString(),
                 'vendor_id'      => $purchase->vendor_id,
@@ -171,9 +169,8 @@ class EquipmentPurchaseController extends Controller
      * the new figures straight away, inside the same lock the daily
      * catch-up takes. Payments are left untouched, as elsewhere.
      *
-     * Equipment from the Opening Balance screen keeps its opening
-     * entry against Owner's Equity and the depreciation it had already
-     * taken before the opening date (audit F1).
+     * Equipment from the Opening Balance screen is corrected there
+     * (UpdateEquipmentPurchaseRequest refuses it here).
      */
     public function update(UpdateEquipmentPurchaseRequest $request, EquipmentPurchase $equipmentPurchase): RedirectResponse
     {
@@ -188,9 +185,7 @@ class EquipmentPurchaseController extends Controller
             || $usefulLife !== (int) $equipmentPurchase->useful_life_years;
 
         $attributes = [
-            // The Opening Balance screen files opening equipment under
-            // its own system vendor: it was never bought from anyone.
-            'vendor_id'         => $equipmentPurchase->is_opening_balance ? $equipmentPurchase->vendor_id : $data['vendor_id'],
+            'vendor_id'         => $data['vendor_id'],
             'category_id'       => $data['category_id'],
             'name'              => $data['name'],
             'qty'               => $qty,
@@ -215,24 +210,16 @@ class EquipmentPurchaseController extends Controller
             DB::transaction(function () use ($equipmentPurchase, $attributes) {
                 $purchase = EquipmentPurchase::query()->lockForUpdate()->findOrFail($equipmentPurchase->id);
 
-                [$accumulated, $depreciatedThrough] = $purchase->is_opening_balance
-                    ? $this->openingDepreciationAfterEdit($purchase, $attributes)
-                    : [0.0, null];
-
                 $this->journal->reverseEntriesFor($purchase);
 
                 $purchase->update($attributes + [
-                    'accumulated_depreciation' => $accumulated,
-                    'last_depreciated_through' => $depreciatedThrough,
+                    'accumulated_depreciation' => 0,
+                    'last_depreciated_through' => null,
                 ]);
 
                 $fresh = $purchase->fresh();
 
-                if ($fresh->is_opening_balance) {
-                    $this->journal->postOpeningBalanceEquipment($fresh);
-                } else {
-                    $this->journal->postEquipmentPurchaseInvoice($fresh);
-                }
+                $this->journal->postEquipmentPurchaseInvoice($fresh);
 
                 $this->depreciation->catchUpAsset($fresh, Carbon::today());
                 $this->paymentRecorder->rescaleInstallments($fresh);
@@ -242,51 +229,10 @@ class EquipmentPurchaseController extends Controller
         return back()->with('success', 'Equipment purchase updated.');
     }
 
-    /**
-     * The depreciation an opening asset had already taken before the
-     * company started using the app, for its new figures. It is the
-     * stored total minus the months the app has posted since, scaled
-     * by the new cost over the old one.
-     *
-     * @return array{0: float, 1: ?string}
-     */
-    private function openingDepreciationAfterEdit(EquipmentPurchase $purchase, array $attributes): array
-    {
-        $postedByApp = (float) DB::table('journal_lines')
-            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
-            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
-            ->where('journal_entries.source_type', EquipmentPurchase::class)
-            ->where('journal_entries.source_id', $purchase->id)
-            ->where('accounts.code', Account::DEPRECIATION_EXPENSE)
-            ->selectRaw('COALESCE(SUM(journal_lines.debit) - SUM(journal_lines.credit), 0) as net')
-            ->value('net');
-
-        $beforeApp = max(0.0, round((float) $purchase->accumulated_depreciation - $postedByApp, 2));
-
-        // A corrected cost scales what was taken before the app in the
-        // same proportion: 12,000 on a 30,000 van becomes 14,400 when
-        // the van really cost 36,000 (decision 2026-12-08).
-        $oldCost = (float) $purchase->amount;
-        if ($oldCost > 0) {
-            $beforeApp = round($beforeApp * (float) $attributes['amount'] / $oldCost, 2);
-        }
-
-        $openingDate = OpeningBalance::query()
-            ->where('company_id', $purchase->company_id)
-            ->value('opening_date');
-
-        return $this->openingBalances->openingDepreciation(
-            (float) $attributes['amount'],
-            (int) $attributes['useful_life_years'],
-            $attributes['date'],
-            $openingDate ? Carbon::parse($openingDate)->toDateString() : $attributes['date'],
-            $beforeApp,
-        );
-    }
-
     public function destroy(EquipmentPurchase $equipmentPurchase): RedirectResponse
     {
         $this->authorizeDelete();
+        OpeningBalanceDocument::refuseChange($equipmentPurchase);
 
         DB::transaction(function () use ($equipmentPurchase) {
             $this->logDeletion(

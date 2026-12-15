@@ -15,6 +15,7 @@ use App\Services\JournalService;
 use App\Services\PaymentRecorderService;
 use App\Services\RecurringExpenseService;
 use App\Support\FinancialRules;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -59,6 +60,7 @@ class ExpenseController extends Controller
             ->paginate(20)
             ->through(fn (Expense $expense) => [
                 'id'               => $expense->id,
+                'is_opening_balance' => (bool) $expense->is_opening_balance,
                 'date'             => $expense->date->toDateString(),
                 'due_date'    => $expense->due_date?->toDateString(),
                 'vendor_id'        => $expense->vendor_id,
@@ -177,7 +179,7 @@ class ExpenseController extends Controller
                 'amount'      => $data['amount'],
                 // Correctable now — see the note in the Update*Request.
                 'due_date'    => array_key_exists('due_date', $data) ? $data['due_date'] : $expense->due_date,
-                'is_production_labor' => ! $expense->is_opening_balance && (bool) ($data['is_production_labor'] ?? false),
+                'is_production_labor' => (bool) ($data['is_production_labor'] ?? false),
             ]);
 
             $fresh = $expense->fresh();
@@ -199,6 +201,7 @@ class ExpenseController extends Controller
     public function destroy(Expense $expense): RedirectResponse
     {
         $this->authorizeDelete();
+        OpeningBalanceDocument::refuseChange($expense);
 
         DB::transaction(function () use ($expense) {
             $this->logDeletion(
@@ -251,16 +254,6 @@ class ExpenseController extends Controller
      */
     private function postExpenseJournal(Expense $expense, ?float $keepSettled = null): void
     {
-        // A supplier's opening balance was owed before the company
-        // started using the app. Corrected here, it stays against
-        // Owner's Equity as the Opening Balance screen booked it; it
-        // is not an expense of this period (audit F1).
-        if ($expense->is_opening_balance) {
-            $this->journal->postOpeningBalancePayable($expense);
-
-            return;
-        }
-
         if (! $expense->is_production_labor) {
             $this->journal->postExpenseInvoice($expense);
 

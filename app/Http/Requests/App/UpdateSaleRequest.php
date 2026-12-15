@@ -7,6 +7,7 @@ use App\Http\Requests\Concerns\GuardsDocumentTotal;
 use App\Http\Requests\Concerns\GuardsStockLevels;
 use App\Http\Requests\Concerns\RevalidatesUnderLock;
 use App\Support\FinancialRules;
+use App\Support\OpeningBalanceDocument;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -28,6 +29,13 @@ class UpdateSaleRequest extends FormRequest
     public function authorize(): bool
     {
         return (bool) $this->user()?->company_id;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        // An opening balance line is corrected on the Opening Balance
+        // screen only (decision 2026-12-15).
+        OpeningBalanceDocument::refuseChange($this->route('sale'));
     }
 
     public function rules(): array
@@ -89,11 +97,7 @@ class UpdateSaleRequest extends FormRequest
 
             // Last, so a line already rejected for a bad quantity is
             // not also told it is out of stock.
-            // An opening balance is an amount the customer already owed
-            // on day one, not goods sold, so its correction has no item.
-            if (! $this->route('sale')?->is_opening_balance) {
-                $this->rejectLinesWithoutItem($validator);
-            }
+            $this->rejectLinesWithoutItem($validator);
             $this->rejectFractionalPackagingQty($validator);
 
             $this->rejectOversellingStock($validator, $this->route('sale'));
