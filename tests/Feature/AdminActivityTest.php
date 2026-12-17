@@ -71,7 +71,7 @@ class AdminActivityTest extends TestCase
     {
         $this->actingAs($this->member())
             ->get(route('admin.activity.index'))
-            ->assertForbidden();
+            ->assertRedirect(route('app.dashboard'));
     }
 
     public function test_a_guest_is_sent_to_login(): void

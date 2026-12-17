@@ -75,6 +75,11 @@ describe('the New message tab', () => {
         expect(send().attributes('disabled')).toBeUndefined()
     })
 
+    test('Send is styled as the main button, like every other form', async () => {
+        const send = (await open()).find('button[type="submit"]')
+        expect(send.classes()).toEqual(expect.arrayContaining(['btn', 'btn-primary']))
+    })
+
     test('Send posts the mobile and the message, then thanks the user and clears the box', async () => {
         axios.post.mockResolvedValue({ status: 201, data: {} })
         const w = await open()

@@ -178,7 +178,7 @@ function statusClass(status) {
 
                     <div class="fb-actions">
                         <button type="button" class="btn btn-ghost" @click="close">{{ t('feedback_close') }}</button>
-                        <button type="submit" :disabled="sending || message.trim().length < 5">{{ t('feedback_send') }}</button>
+                        <button type="submit" class="btn btn-primary" :disabled="sending || message.trim().length < 5">{{ t('feedback_send') }}</button>
                     </div>
                 </form>
 

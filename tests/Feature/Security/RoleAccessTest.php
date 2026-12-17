@@ -171,8 +171,12 @@ class RoleAccessTest extends TestCase
                     continue;
                 }
                 foreach ($users as $who => $user) {
-                    $status = $this->actingAs($user)->call($method, '/'.$url)->getStatusCode();
-                    if (! in_array($status, [403, 404], true)) {
+                    $response = $this->actingAs($user)->call($method, '/'.$url);
+                    $status = $response->getStatusCode();
+                    // Sent back to their own Home (EnsureAdmin). Any other
+                    // redirect, such as back() after a save, still fails.
+                    $sentHome = $response->isRedirect(route('app.dashboard'));
+                    if (! in_array($status, [403, 404], true) && ! $sentHome) {
                         $bad[] = "{$method} /{$url} as {$who}: answered {$status}";
                     }
                 }

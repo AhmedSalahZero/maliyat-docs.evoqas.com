@@ -51,6 +51,45 @@ class AuthenticationTest extends TestCase
         $response->assertRedirect(route('admin.dashboard', absolute: false));
     }
 
+    // The browser remembers the page that sent it to the login screen.
+    // When a super admin's session ran out on /admin/feedback and a
+    // company user then signs in on the same tab, that page is not
+    // theirs: they used to land on a 403 instead of their dashboard.
+    public function test_a_company_user_is_not_sent_to_an_admin_page_left_in_the_browser(): void
+    {
+        foreach (['employee', 'companyAdmin'] as $role) {
+            $user = User::factory()->{$role}()->create();
+
+            $this->get('/admin/feedback')->assertRedirect('/login');
+
+            $this->post('/login', ['email' => $user->email, 'password' => 'password'])
+                ->assertRedirect(route('app.dashboard', absolute: false));
+
+            $this->get(route('app.dashboard'))->assertOk();
+            $this->post('/logout');
+        }
+    }
+
+    public function test_a_company_user_still_returns_to_their_own_page_after_signing_in(): void
+    {
+        $user = User::factory()->employee()->create();
+
+        $this->get('/app/profile')->assertRedirect('/login');
+
+        $this->post('/login', ['email' => $user->email, 'password' => 'password'])
+            ->assertRedirect('/app/profile');
+    }
+
+    public function test_a_super_admin_still_returns_to_the_admin_page_they_were_on(): void
+    {
+        $user = User::factory()->superAdmin()->create();
+
+        $this->get('/admin/feedback')->assertRedirect('/login');
+
+        $this->post('/login', ['email' => $user->email, 'password' => 'password'])
+            ->assertRedirect('/admin/feedback');
+    }
+
     public function test_the_wrong_password_is_refused(): void
     {
         $user = User::factory()->companyAdmin()->create();

@@ -15,8 +15,9 @@ use Symfony\Component\HttpFoundation\Response;
 //
 //  Protects every /admin/* route. Applied AFTER the 'auth' middleware.
 //
-//  If the user is not a super_admin: 403, no redirect to a "real"
-//  admin login (there isn't one — everyone signs in the same way).
+//  If the user is not a super_admin they are sent to their own Home
+//  (/app/dashboard), the same way a super_admin opening /app is sent
+//  to /admin. Nothing under /admin runs for them.
 // ══════════════════════════════════════════════════════════════════
 
 class EnsureAdmin
@@ -28,7 +29,7 @@ class EnsureAdmin
         }
 
         if (! auth()->user()->isSuperAdmin()) {
-            abort(403, __('errors.forbidden'));
+            return redirect()->route('app.dashboard');
         }
 
         return $next($request);

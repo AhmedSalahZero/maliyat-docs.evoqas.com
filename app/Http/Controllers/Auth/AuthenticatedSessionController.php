@@ -39,7 +39,26 @@ class AuthenticatedSessionController extends Controller
             return redirect()->intended(route('admin.dashboard', absolute: false));
         }
 
+        // The page saved before the login screen may be an /admin page
+        // left in the same browser (a super admin's session ran out
+        // there). A company user would land on a 403, so send them to
+        // their own dashboard instead.
+        if ($this->isAdminPath($request->session()->get('url.intended'))) {
+            $request->session()->forget('url.intended');
+        }
+
         return redirect()->intended(route('app.dashboard', absolute: false));
+    }
+
+    private function isAdminPath(mixed $url): bool
+    {
+        if (! is_string($url)) {
+            return false;
+        }
+
+        $path = '/'.ltrim((string) parse_url($url, PHP_URL_PATH), '/');
+
+        return $path === '/admin' || str_starts_with($path, '/admin/');
     }
 
 

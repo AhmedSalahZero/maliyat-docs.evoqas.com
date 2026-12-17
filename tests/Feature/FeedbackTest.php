@@ -137,9 +137,11 @@ class FeedbackTest extends TestCase
         $this->send();
         $id = FeedbackMessage::firstOrFail()->id;
 
-        $this->actingAs($this->user)->get('/admin/feedback')->assertForbidden();
-        $this->actingAs($this->user)->patch("/admin/feedback/{$id}", ['status' => 'done', 'admin_reply' => 'hacked'])->assertForbidden();
+        // Sent back to their own Home, like a super admin opening /app.
+        $this->actingAs($this->user)->get('/admin/feedback')->assertRedirect(route('app.dashboard', absolute: false));
+        $this->actingAs($this->user)->patch("/admin/feedback/{$id}", ['status' => 'done', 'admin_reply' => 'hacked'])->assertRedirect(route('app.dashboard', absolute: false));
         $this->assertNull(FeedbackMessage::firstOrFail()->admin_reply);
+        $this->assertSame('new', FeedbackMessage::firstOrFail()->status);
     }
 
     public function test_a_reply_reaches_the_user_and_counts_as_unread_until_read(): void

@@ -84,7 +84,11 @@ class AllRoutesCrossCompanyTest extends TestCase
                 $response = $this->actingAs($user)->call($attack['method'], $url);
                 $status = $response->getStatusCode();
 
-                if (! in_array($status, [403, 404], true)) {
+                // The platform area sends a company user back to their own
+                // Home (EnsureAdmin); only that exact redirect counts as refused.
+                $sentHome = str_starts_with($url, 'admin/') && $response->isRedirect(route('app.dashboard'));
+
+                if (! in_array($status, [403, 404], true) && ! $sentHome) {
                     $bad[] = "{$attack['method']} /{$url} as {$who}: answered {$status} (expected 403 or 404)";
                 }
             }
