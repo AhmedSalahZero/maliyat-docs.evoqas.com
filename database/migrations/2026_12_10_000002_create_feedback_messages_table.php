@@ -8,9 +8,10 @@ use Illuminate\Support\Facades\Schema;
 //  Maliyat Docs — Questions & Recommendations (أسئلة و توصيات)
 //
 //  What a user sends from the top bar: a question, a request for
-//  clarification or a recommendation. The super admin follows each
-//  one up (status new / in_progress / done) and may write a reply,
-//  which the user then sees in their own "My messages" list.
+//  clarification or a recommendation. The super admin may write a
+//  reply, which the user then sees in their own "My messages" list.
+//  Status: new until a reply is sent, then done (in_progress was
+//  dropped by 2026_12_17_000001_settle_feedback_statuses).
 //
 //  email is copied from the user at the time of sending, so the
 //  message still reads correctly if the user later changes it or is

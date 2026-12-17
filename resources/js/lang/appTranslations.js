@@ -29,7 +29,6 @@ export const appTranslations = {
         feedback_reply_lbl: 'Reply from our team',
         feedback_waiting: 'No reply yet.',
         feedback_status_new: 'Received',
-        feedback_status_in_progress: 'Being followed up',
         feedback_status_done: 'Done',
 
         // ── Home ─────────────────────────────────────────────────
@@ -971,7 +970,6 @@ export const appTranslations = {
         feedback_reply_lbl: 'رد فريقنا',
         feedback_waiting: 'لا يوجد رد بعد.',
         feedback_status_new: 'تم الاستلام',
-        feedback_status_in_progress: 'قيد المتابعة',
         feedback_status_done: 'تم الانتهاء',
 
         home_sales: 'المبيعات',

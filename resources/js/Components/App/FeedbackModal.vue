@@ -12,8 +12,10 @@
 //    • New message — the user's email (read-only), a mobile number
 //      (optional) and a text box. Sent to the super admin.
 //    • My messages — what this user sent before, with the super
-//      admin's reply and follow-up status. Opening it marks the
-//      replies as read, which clears the dot on the top-bar button.
+//      admin's reply and status. Opening it marks the replies as
+//      read, which clears the dot on the top-bar button. The pop-up
+//      opens on this tab whenever the user has sent anything, so
+//      earlier messages and replies are in view straight away.
 //
 //  Talks to App\Http\Controllers\App\FeedbackController (plain JSON).
 // ══════════════════════════════════════════════════════════════════
@@ -40,6 +42,7 @@ const sent     = ref(false);
 const errors   = ref({});
 const loading  = ref(false);
 const messages = ref([]);
+const tabPicked = ref(false);       // the user chose a tab (or started typing) since opening
 
 const JSON_HEADERS = { headers: { Accept: 'application/json' } };
 
@@ -70,6 +73,7 @@ async function markSeen() {
 }
 
 function show(which) {
+    tabPicked.value = true;
     tab.value = which;
     sent.value = false;
     if (which === 'mine') markSeen();
@@ -79,9 +83,16 @@ watch(() => props.open, (isOpen) => {
     if (!isOpen) return;
     sent.value = false;
     errors.value = {};
+    tabPicked.value = false;
     // Somebody with an unread reply is here to read it.
     tab.value = props.unread > 0 ? 'mine' : 'new';
-    load().then(() => { if (tab.value === 'mine') markSeen(); });
+    load().then(() => {
+        // Closed before the list came back: nothing was seen.
+        if (!props.open) return;
+        // Whoever has sent anything sees their messages first.
+        if (!tabPicked.value && messages.value.length > 0) tab.value = 'mine';
+        if (tab.value === 'mine') markSeen();
+    });
 });
 
 function close() {
@@ -118,11 +129,11 @@ async function send() {
 }
 
 function statusKey(status) {
-    return { new: 'feedback_status_new', in_progress: 'feedback_status_in_progress', done: 'feedback_status_done' }[status] ?? 'feedback_status_new';
+    return { new: 'feedback_status_new', done: 'feedback_status_done' }[status] ?? 'feedback_status_new';
 }
 
 function statusClass(status) {
-    return { new: 'neutral', in_progress: 'partial', done: 'ok' }[status] ?? 'neutral';
+    return { new: 'neutral', done: 'ok' }[status] ?? 'neutral';
 }
 </script>
 
@@ -159,7 +170,7 @@ function statusClass(status) {
 
                     <div class="field">
                         <label for="fb-message">{{ t('feedback_message_lbl') }}</label>
-                        <textarea id="fb-message" v-model="message" rows="5" maxlength="2000" :placeholder="t('feedback_message_hint')"></textarea>
+                        <textarea id="fb-message" v-model="message" @focus="tabPicked = true" rows="5" maxlength="2000" :placeholder="t('feedback_message_hint')"></textarea>
                         <div v-if="errors.message" class="form-error">{{ errors.message }}</div>
                     </div>
 

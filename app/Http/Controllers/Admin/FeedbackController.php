@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\FeedbackMessage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -15,9 +14,11 @@ use Inertia\Response;
 //  Location: app/Http/Controllers/Admin/FeedbackController.php
 //
 //  The inbox for Questions & Recommendations. The super admin sees
-//  every message with the sender's company, email and mobile, sets a
-//  follow-up status, and may write a reply. Saving a NEW reply marks
-//  it unread for the user, who then sees it in their pop-up.
+//  every message with the sender's company, email and mobile, and
+//  sends a reply. The status follows the reply: a message is new
+//  until a reply is sent and done once it is. Sending a new or edited
+//  reply marks it unread for the user, who then sees it in their
+//  pop-up.
 // ══════════════════════════════════════════════════════════════════
 class FeedbackController extends Controller
 {
@@ -61,9 +62,8 @@ class FeedbackController extends Controller
         return Inertia::render('Admin/Feedback/Index', [
             'rows'    => $rows,
             'counts'  => [
-                'new'         => FeedbackMessage::where('status', 'new')->count(),
-                'in_progress' => FeedbackMessage::where('status', 'in_progress')->count(),
-                'done'        => FeedbackMessage::where('status', 'done')->count(),
+                'new'  => FeedbackMessage::where('status', 'new')->count(),
+                'done' => FeedbackMessage::where('status', 'done')->count(),
             ],
             'filters' => ['status' => $status, 'q' => $q],
         ]);
@@ -72,25 +72,26 @@ class FeedbackController extends Controller
     public function update(Request $request, FeedbackMessage $feedbackMessage): RedirectResponse
     {
         $data = $request->validate([
-            'status'      => ['required', Rule::in(FeedbackMessage::STATUSES)],
-            'admin_reply' => ['nullable', 'string', 'max:2000'],
+            'admin_reply' => ['required', 'string', 'max:2000'],
         ]);
 
-        $reply   = trim((string) ($data['admin_reply'] ?? ''));
-        $changes = ['status' => $data['status']];
+        $reply = trim($data['admin_reply']);
 
-        // A new or edited reply is unread for the user again.
-        if ($reply !== '' && $reply !== $feedbackMessage->admin_reply) {
-            $changes += [
-                'admin_reply'        => $reply,
-                'replied_at'         => now(),
-                'replied_by'         => $request->user()->id,
-                'user_seen_reply_at' => null,
-            ];
+        if ($reply === $feedbackMessage->admin_reply) {
+            return back()->with('success', 'Nothing changed. The reply is the same as before.');
         }
 
-        $feedbackMessage->update($changes);
+        $wasDone = $feedbackMessage->status === 'done';
 
-        return back()->with('success', 'Saved.');
+        // A new or edited reply is unread for the user again.
+        $feedbackMessage->update([
+            'status'             => 'done',
+            'admin_reply'        => $reply,
+            'replied_at'         => now(),
+            'replied_by'         => $request->user()->id,
+            'user_seen_reply_at' => null,
+        ]);
+
+        return back()->with('success', $wasDone ? 'Reply sent.' : 'Reply sent. The message moved to Done.');
     }
 }

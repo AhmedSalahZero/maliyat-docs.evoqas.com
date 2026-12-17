@@ -18,7 +18,7 @@ export const fixtures = {
     'Admin/Activity/Index': { role: 'super_admin', props: { rows: paged(), summary: {}, companies: [], filters: {} } },
     'Admin/Companies/Index': { role: 'super_admin', props: { companies: paged() } },
     'Admin/Dashboard': { role: 'super_admin', props: { companies_count: 3, active_companies_count: 2, users_count: 9 } },
-    'Admin/Feedback/Index': { role: 'super_admin', props: { rows: paged(), counts: { all: 0, new: 0, in_progress: 0, done: 0 }, filters: { status: '', q: '' } } },
+    'Admin/Feedback/Index': { role: 'super_admin', props: { rows: paged(), counts: { new: 0, done: 0 }, filters: { status: '', q: '' } } },
 
     'App/Custodies/Index': { props: { vendors, categories, paymentChannels: channels, custodies: paged() } },
     'App/Dashboard': { props: { period: 'year', period_from: '2026-01-01', period_to: '2026-12-31', revenue: 1000, net_profit: 200 } },

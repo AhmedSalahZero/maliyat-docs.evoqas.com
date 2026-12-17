@@ -12,7 +12,8 @@ use Tests\TestCase;
 //  Questions & Recommendations (أسئلة وتوصيات)
 //
 //  A company user sends a message from the top bar; the super admin
-//  follows it up and may reply; the user sees the reply.
+//  sends a reply, which moves the message from new to done; the user
+//  sees the reply.
 // ══════════════════════════════════════════════════════════════════
 class FeedbackTest extends TestCase
 {
@@ -160,41 +161,107 @@ class FeedbackTest extends TestCase
         $this->actingAs($this->user)->getJson('/app/feedback')->assertJsonPath('unread', 0);
     }
 
-    public function test_changing_only_the_status_does_not_make_an_old_reply_unread_again(): void
+    public function test_sending_a_reply_moves_the_message_to_done_by_itself(): void
     {
         $this->send();
-        $message = FeedbackMessage::firstOrFail();
-        $admin   = User::factory()->superAdmin()->create();
+        $id = FeedbackMessage::firstOrFail()->id;
 
-        $this->actingAs($admin)->patch("/admin/feedback/{$message->id}", ['status' => 'in_progress', 'admin_reply' => 'Looking into it.']);
-        $this->actingAs($this->user)->postJson('/app/feedback/seen');
+        // An old page may still post a status; the server decides it.
+        $this->actingAs(User::factory()->superAdmin()->create())
+            ->patch("/admin/feedback/{$id}", ['status' => 'new', 'admin_reply' => 'Yes, it is planned for January.'])
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('success', 'Reply sent. The message moved to Done.');
 
-        $this->actingAs($admin)->patch("/admin/feedback/{$message->id}", ['status' => 'done', 'admin_reply' => 'Looking into it.']);
-
-        $this->actingAs($this->user)->getJson('/app/feedback')->assertJsonPath('unread', 0)->assertJsonPath('messages.0.status', 'done');
+        $this->assertSame('done', FeedbackMessage::findOrFail($id)->status);
     }
 
-    public function test_a_new_reply_is_unread_again(): void
-    {
-        $this->send();
-        $message = FeedbackMessage::firstOrFail();
-        $admin   = User::factory()->superAdmin()->create();
-
-        $this->actingAs($admin)->patch("/admin/feedback/{$message->id}", ['status' => 'in_progress', 'admin_reply' => 'First answer.']);
-        $this->actingAs($this->user)->postJson('/app/feedback/seen');
-        $this->actingAs($admin)->patch("/admin/feedback/{$message->id}", ['status' => 'done', 'admin_reply' => 'Better answer.']);
-
-        $this->actingAs($this->user)->getJson('/app/feedback')->assertJsonPath('unread', 1);
-    }
-
-    public function test_an_unknown_status_is_refused(): void
+    public function test_a_message_without_a_reply_stays_new(): void
     {
         $this->send();
         $id = FeedbackMessage::firstOrFail()->id;
 
         $this->actingAs(User::factory()->superAdmin()->create())
-            ->patch("/admin/feedback/{$id}", ['status' => 'banana'])
-            ->assertSessionHasErrors('status');
+            ->patch("/admin/feedback/{$id}", ['status' => 'done', 'admin_reply' => '   '])
+            ->assertSessionHasErrors('admin_reply');
+
+        $message = FeedbackMessage::findOrFail($id);
+        $this->assertSame('new', $message->status);
+        $this->assertNull($message->admin_reply);
+    }
+
+    public function test_sending_the_same_reply_again_changes_nothing(): void
+    {
+        $this->send();
+        $message = FeedbackMessage::firstOrFail();
+        $admin   = User::factory()->superAdmin()->create();
+
+        $this->actingAs($admin)->patch("/admin/feedback/{$message->id}", ['admin_reply' => 'Looking into it.']);
+        $this->actingAs($this->user)->postJson('/app/feedback/seen');
+        $repliedAt = FeedbackMessage::findOrFail($message->id)->replied_at;
+
+        $this->travel(1)->hours();
+        $this->actingAs($admin)
+            ->patch("/admin/feedback/{$message->id}", ['admin_reply' => 'Looking into it.'])
+            ->assertSessionHas('success', 'Nothing changed. The reply is the same as before.');
+
+        $this->assertEquals($repliedAt, FeedbackMessage::findOrFail($message->id)->replied_at);
+        $this->actingAs($this->user)->getJson('/app/feedback')->assertJsonPath('unread', 0)->assertJsonPath('messages.0.status', 'done');
+    }
+
+    public function test_an_edited_reply_is_unread_again_and_stays_done(): void
+    {
+        $this->send();
+        $message = FeedbackMessage::firstOrFail();
+        $admin   = User::factory()->superAdmin()->create();
+
+        $this->actingAs($admin)->patch("/admin/feedback/{$message->id}", ['admin_reply' => 'It comes in January.']);
+        $this->actingAs($this->user)->postJson('/app/feedback/seen');
+        $this->actingAs($admin)
+            ->patch("/admin/feedback/{$message->id}", ['admin_reply' => 'It comes in February.'])
+            ->assertSessionHas('success', 'Reply sent.');
+
+        $this->actingAs($this->user)->getJson('/app/feedback')
+            ->assertJsonPath('unread', 1)
+            ->assertJsonPath('messages.0.reply', 'It comes in February.')
+            ->assertJsonPath('messages.0.status', 'done');
+    }
+
+    public function test_in_progress_is_no_longer_a_status_in_the_inbox(): void
+    {
+        $this->send(['message' => 'Alpha question about invoices']);
+        $this->send(['message' => 'Beta question about reports']);
+
+        $this->actingAs(User::factory()->superAdmin()->create())
+            ->get('/admin/feedback?status=in_progress')
+            ->assertInertia(fn ($p) => $p
+                ->has('rows.data', 2)
+                ->where('filters.status', null)
+                ->where('counts', ['new' => 2, 'done' => 0]));
+    }
+
+    public function test_the_migration_settles_old_statuses_by_whether_a_reply_was_sent(): void
+    {
+        $this->send(['message' => 'Followed up and answered']);
+        $this->send(['message' => 'Followed up, no answer yet']);
+        $this->send(['message' => 'Answered but left on new']);
+        $this->send(['message' => 'Closed by phone, no reply']);
+        $this->send(['message' => 'Still new, no reply']);
+
+        $set = fn (string $text, array $values) => FeedbackMessage::where('message', $text)->update($values);
+        $set('Followed up and answered', ['status' => 'in_progress', 'admin_reply' => 'Done for you.']);
+        $set('Followed up, no answer yet', ['status' => 'in_progress']);
+        $set('Answered but left on new', ['admin_reply' => 'See the guide.']);
+        $set('Closed by phone, no reply', ['status' => 'done']);
+
+        $migration = require database_path('migrations/2026_12_17_000001_settle_feedback_statuses.php');
+        $migration->up();
+
+        $status = fn (string $text) => FeedbackMessage::where('message', $text)->value('status');
+        $this->assertSame('done', $status('Followed up and answered'));
+        $this->assertSame('new', $status('Followed up, no answer yet'));
+        $this->assertSame('done', $status('Answered but left on new'));
+        $this->assertSame('done', $status('Closed by phone, no reply'));
+        $this->assertSame('new', $status('Still new, no reply'));
     }
 
     public function test_another_users_replies_are_not_marked_read_by_me(): void

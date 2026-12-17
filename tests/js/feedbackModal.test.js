@@ -4,6 +4,7 @@
 //  The email is read-only, the mobile number is optional, a message
 //  needs at least 5 characters. Replies from the super admin show
 //  under My messages, and opening that tab clears the unread dot.
+//  The pop-up opens on My messages whenever the user has sent any.
 // ══════════════════════════════════════════════════════════════════
 import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -163,14 +164,14 @@ describe('the My messages tab', () => {
     })
 
     test('shows each message with its status, and "No reply yet" while waiting', async () => {
-        const w = await open({}, list([mine(), mine({ id: 2, status: 'in_progress' })]))
+        const w = await open({}, list([mine(), mine({ id: 2, status: 'done' })]))
         await w.findAll('.fb-tab')[1].trigger('click')
         const items = w.findAll('.fb-item')
         expect(items).toHaveLength(2)
         expect(items[0].text()).toContain('How do I print?')
         expect(items[0].text()).toContain('Received')
         expect(items[0].text()).toContain('No reply yet.')
-        expect(items[1].text()).toContain('Being followed up')
+        expect(items[1].text()).toContain('Done')
     })
 
     test('shows the reply from the team', async () => {
@@ -193,9 +194,67 @@ describe('the My messages tab', () => {
         expect(w.find('.fb-reply').exists()).toBe(true)
     })
 
-    test('opens on New message when nothing is unread', async () => {
+    test('opens on New message when the user has not sent anything yet', async () => {
         const w = await open()
         expect(w.findAll('.fb-tab')[0].classes()).toContain('fb-tab--active')
+    })
+
+    test('opens on My messages when the user has sent messages, even with nothing unread', async () => {
+        const w = await open({}, list([mine({ status: 'done', reply: 'Use the printer icon.' })]))
+        expect(w.findAll('.fb-tab')[1].classes()).toContain('fb-tab--active')
+        expect(w.find('.fb-item').text()).toContain('How do I print?')
+        expect(axios.post).not.toHaveBeenCalled()
+    })
+
+    test('a tab the user clicks while the list loads is kept', async () => {
+        let release
+        axios.get.mockReturnValue(new Promise((resolve) => { release = () => resolve(list([mine()])) }))
+        const w = mount(FeedbackModal, { props: { open: false, email: 'owner@shop.com', unread: 0 }, global: { plugins: [pinia] } })
+        await w.setProps({ open: true })
+        await w.findAll('.fb-tab')[0].trigger('click')
+        release()
+        await flushPromises()
+        expect(w.findAll('.fb-tab')[0].classes()).toContain('fb-tab--active')
+    })
+
+    test('closing before the list loads does not mark any reply as read', async () => {
+        let release
+        axios.get.mockReturnValue(new Promise((resolve) => { release = () => resolve(list([mine({ status: 'done', reply: 'Answer', unread: true })], 1)) }))
+        // The top-bar dot was still 0 from its cache; the list says 1. The parent
+        // passes the count back in, as AppLayout does with v-model:unread.
+        const w = mount(FeedbackModal, {
+            props: { open: false, email: 'owner@shop.com', unread: 0, 'onUpdate:unread': (n) => w.setProps({ unread: n }) },
+            global: { plugins: [pinia] },
+        })
+        await w.setProps({ open: true })
+        await w.setProps({ open: false })
+        release()
+        await flushPromises()
+        expect(axios.post).not.toHaveBeenCalled()
+    })
+
+    test('a user already typing a new message stays on New message when the list arrives', async () => {
+        let release
+        axios.get.mockReturnValue(new Promise((resolve) => { release = () => resolve(list([mine()])) }))
+        const w = mount(FeedbackModal, { props: { open: false, email: 'owner@shop.com', unread: 0 }, global: { plugins: [pinia] } })
+        await w.setProps({ open: true })
+        await w.find('#fb-message').trigger('focus')
+        await w.find('#fb-message').setValue('I want to ask about')
+        release()
+        await flushPromises()
+        expect(w.findAll('.fb-tab')[0].classes()).toContain('fb-tab--active')
+        expect(w.find('#fb-message').element.value).toBe('I want to ask about')
+    })
+
+    test('after sending a new message it stays on New message to say thanks', async () => {
+        axios.post.mockResolvedValue({ status: 201, data: {} })
+        const w = await open()
+        await w.find('#fb-message').setValue('Hello there team')
+        axios.get.mockResolvedValue(list([mine({ message: 'Hello there team' })]))
+        await w.find('form').trigger('submit')
+        await flushPromises()
+        expect(w.findAll('.fb-tab')[0].classes()).toContain('fb-tab--active')
+        expect(w.find('.alert').exists()).toBe(true)
     })
 
     test('reading the replies marks them read and clears the dot', async () => {

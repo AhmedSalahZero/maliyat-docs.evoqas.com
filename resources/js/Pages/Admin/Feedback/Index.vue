@@ -5,14 +5,16 @@
 //
 //  The super admin's inbox for Questions & Recommendations. Each
 //  message shows who sent it (company, name, email, mobile), what
-//  they wrote, a follow-up status, and a box for a reply. A saved
-//  reply appears in the sender's "My messages" list and puts a dot on
-//  their top-bar button until they read it.
+//  they wrote, its status and a box for a reply. The status follows
+//  the reply: New until a reply is sent, then Done (set by the
+//  server). A sent reply shows as text with Read / Not read yet and
+//  an Edit reply button. It appears in the sender's "My messages"
+//  list and puts a dot on their top-bar button until they read it.
 //
 //  Props from App\Http\Controllers\Admin\FeedbackController::index().
 // ══════════════════════════════════════════════════════════════════
 
-import { reactive, ref, watch } from 'vue';
+import { nextTick, reactive, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 
@@ -23,23 +25,36 @@ const props = defineProps({
 });
 
 const STATUSES = [
-    { value: 'new',         label: 'New' },
-    { value: 'in_progress', label: 'In progress' },
-    { value: 'done',        label: 'Done' },
+    { value: 'new',  label: 'New' },
+    { value: 'done', label: 'Done' },
 ];
 
 const status = ref(props.filters.status ?? '');
 const q      = ref(props.filters.q ?? '');
 
-// One editable draft per message: its status and reply text.
-const drafts = reactive({});
-const saving = reactive({});
+// One reply draft per message, and which sent replies are open for editing.
+const drafts  = reactive({});
+const saving  = reactive({});
+const editing = reactive({});
 
 function draftFor(row) {
-    if (!drafts[row.id]) {
-        drafts[row.id] = { status: row.status, admin_reply: row.reply ?? '' };
-    }
-    return drafts[row.id];
+    return drafts[row.id] ?? row.reply ?? '';
+}
+
+function showEditor(row) {
+    return !row.reply || editing[row.id];
+}
+
+function startEdit(row) {
+    drafts[row.id]  = row.reply ?? '';
+    editing[row.id] = true;
+    nextTick(() => document.getElementById(`fb-reply-${row.id}`)?.focus());
+}
+
+function cancelEdit(row) {
+    delete drafts[row.id];
+    delete editing[row.id];
+    nextTick(() => document.getElementById(`fb-edit-${row.id}`)?.focus());
 }
 
 function paginationLabel(label) {
@@ -64,24 +79,29 @@ function pick(value) {
     apply();
 }
 
-function save(row) {
-    const d = draftFor(row);
+function canSend(row) {
+    const text = draftFor(row).trim();
+    // Sending the reply already sent would change nothing.
+    return !saving[row.id] && text !== '' && text !== (row.reply ?? '');
+}
+
+function send(row) {
+    if (!canSend(row)) return;
     saving[row.id] = true;
     router.patch(route('admin.feedback.update', row.id), {
-        status: d.status,
-        admin_reply: d.admin_reply,
+        admin_reply: draftFor(row),
     }, {
         preserveScroll: true,
         // Keeps what was typed in the other messages, and in this one
-        // when the save fails.
+        // when the send fails.
         preserveState: true,
-        onSuccess: () => { delete drafts[row.id]; },
+        onSuccess: () => { delete drafts[row.id]; delete editing[row.id]; },
         onFinish: () => { saving[row.id] = false; },
     });
 }
 
 function badgeClass(s) {
-    return { new: 'warn', in_progress: 'partial', done: 'ok' }[s] ?? 'neutral';
+    return { new: 'warn', done: 'ok' }[s] ?? 'neutral';
 }
 
 function statusLabel(s) {
@@ -136,23 +156,30 @@ function statusLabel(s) {
                     <span class="badge" :class="badgeClass(row.status)">{{ statusLabel(row.status) }}</span>
                 </div>
 
-                <div class="adm-fb__message">{{ row.message }}</div>
+                <div class="adm-fb__message" dir="auto">{{ row.message }}</div>
 
                 <div class="adm-fb__edit">
-                    <label class="form-label" :for="`fb-reply-${row.id}`">
-                        Your reply
-                        <span v-if="row.reply" class="adm-fb__muted">
-                            (sent {{ row.replied_at }} · {{ row.seen ? 'read by the user' : 'not read yet' }})
-                        </span>
-                    </label>
-                    <textarea :id="`fb-reply-${row.id}`" v-model="draftFor(row).admin_reply" rows="3" maxlength="2000" class="form-input"></textarea>
+                    <template v-if="!showEditor(row)">
+                        <div class="adm-fb__reply-head">
+                            <span class="form-label">Your reply</span>
+                            <span class="adm-fb__muted">Sent <span dir="ltr">{{ row.replied_at }}</span></span>
+                            <span class="badge adm-fb__seen" :class="row.seen ? 'ok' : 'neutral'">{{ row.seen ? 'Read by the user' : 'Not read yet' }}</span>
+                        </div>
+                        <div class="adm-fb__reply" dir="auto">{{ row.reply }}</div>
+                        <div class="adm-fb__actions">
+                            <button :id="`fb-edit-${row.id}`" type="button" class="btn btn-ghost btn-sm adm-fb__edit-btn" @click="startEdit(row)">Edit reply</button>
+                        </div>
+                    </template>
 
-                    <div class="adm-fb__actions">
-                        <select v-model="draftFor(row).status" class="form-select" :aria-label="`Status of message ${row.id}`">
-                            <option v-for="s in STATUSES" :key="s.value" :value="s.value">{{ s.label }}</option>
-                        </select>
-                        <button type="button" :disabled="saving[row.id]" @click="save(row)">Save</button>
-                    </div>
+                    <template v-else>
+                        <label class="form-label" :for="`fb-reply-${row.id}`">Your reply</label>
+                        <textarea :id="`fb-reply-${row.id}`" :value="draftFor(row)" dir="auto" rows="3" maxlength="2000" class="form-input" @input="drafts[row.id] = $event.target.value"></textarea>
+
+                        <div class="adm-fb__actions">
+                            <button type="button" class="btn btn-primary adm-fb__send" :disabled="!canSend(row)" @click="send(row)">Send reply</button>
+                            <button v-if="row.reply" type="button" class="btn btn-ghost adm-fb__cancel" @click="cancelEdit(row)">Cancel</button>
+                        </div>
+                    </template>
                 </div>
             </div>
 
@@ -188,5 +215,8 @@ function statusLabel(s) {
 .adm-fb__message { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-surface-alt); }
 .adm-fb__edit textarea { width: 100%; resize: vertical; margin-top: 4px; }
 .adm-fb__actions { display: flex; gap: 10px; margin-top: 8px; align-items: center; }
+.adm-fb__reply-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.adm-fb__reply-head .form-label { margin: 0; }
+.adm-fb__reply { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-border); }
 .adm-fb__pages { display: flex; flex-wrap: wrap; gap: 6px; }
 </style>

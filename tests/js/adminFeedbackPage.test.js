@@ -2,12 +2,14 @@
 //  adminFeedbackPage.test.js — the super admin's inbox
 //
 //  Status chips filter, search waits for the typing to stop, a reply
-//  is saved with its status, and whatever a user wrote is shown as
-//  plain text (never as live page code).
+//  is sent (the server then marks the message done), a sent reply
+//  shows whether it was read and can be edited, and whatever a user
+//  wrote is shown as plain text (never as live page code).
 // ══════════════════════════════════════════════════════════════════
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
-import { openPage, signedIn, state } from './_pageHelpers.js'
+import { mount } from '@vue/test-utils'
+import { freshPinia, openPage, signedIn, state } from './_pageHelpers.js'
 
 vi.mock('@inertiajs/vue3', async () => (await import('./_pageHelpers.js')).inertiaMock)
 
@@ -20,7 +22,7 @@ const msg = (over = {}) => ({
     message: 'Can you add a barcode scanner?', status: 'new', reply: null, replied_at: null, seen: false, ...over,
 })
 const rows = (data = [], links = []) => ({ data, links })
-const counts = { all: 4, new: 2, in_progress: 1, done: 1 }
+const counts = { new: 2, done: 1 }
 
 const open = (props = {}) => openPage(Page, { rows: rows([msg()]), counts, filters: { status: '', q: '' }, ...props }, layout)
 
@@ -30,7 +32,7 @@ afterEach(() => vi.useRealTimers())
 describe('what the inbox shows', () => {
     test('counts for each status', () => {
         const stats = open().findAll('.adm-fb__stat').map((s) => s.text())
-        expect(stats.map((s) => s.replace(/\s+/g, ''))).toEqual(['2New', '1Inprogress', '1Done'])
+        expect(stats.map((s) => s.replace(/\s+/g, ''))).toEqual(['2New', '1Done'])
     })
 
     test('each message shows company, person, email, mobile, text and status', () => {
@@ -49,16 +51,38 @@ describe('what the inbox shows', () => {
         expect(open({ rows: rows([]) }).text()).toContain('No messages here.')
     })
 
-    test('shows whether a sent reply was read', () => {
-        const unread = open({ rows: rows([msg({ reply: 'Done', replied_at: '2026-12-10', seen: false })]) })
-        expect(unread.find('.adm-fb__edit label').text()).toContain('not read yet')
-        const read = open({ rows: rows([msg({ reply: 'Done', replied_at: '2026-12-10', seen: true })]) })
-        expect(read.find('.adm-fb__edit label').text()).toContain('read by the user')
+    test('a message without a reply has an empty box and Send reply', () => {
+        const w = open()
+        expect(w.find('textarea').element.value).toBe('')
+        expect(w.find('.adm-fb__send').text()).toBe('Send reply')
+        expect(w.find('select').exists()).toBe(false)
     })
 
-    test('an existing reply is already in the box', () => {
-        const w = open({ rows: rows([msg({ reply: 'We will add it.' })]) })
-        expect(w.find('textarea').element.value).toBe('We will add it.')
+    test('a sent reply is shown as text with when it was sent and whether it was read', () => {
+        const unread = open({ rows: rows([msg({ status: 'done', reply: 'We will add it.', replied_at: '2026-12-10 11:00', seen: false })]) })
+        expect(unread.find('textarea').exists()).toBe(false)
+        expect(unread.find('.adm-fb__reply').text()).toBe('We will add it.')
+        expect(unread.find('.adm-fb__edit').text()).toContain('Sent 2026-12-10 11:00')
+        expect(unread.find('.adm-fb__seen').text()).toBe('Not read yet')
+
+        const read = open({ rows: rows([msg({ status: 'done', reply: 'We will add it.', replied_at: '2026-12-10 11:00', seen: true })]) })
+        expect(read.find('.adm-fb__seen').text()).toBe('Read by the user')
+    })
+
+    test('a message closed as Done without a reply still offers the reply box and no read badge', () => {
+        const w = open({ rows: rows([msg({ status: 'done', reply: null })]) })
+        expect(w.find('textarea').exists()).toBe(true)
+        expect(w.find('.adm-fb__send').exists()).toBe(true)
+        expect(w.find('.adm-fb__seen').exists()).toBe(false)
+        expect(w.find('.adm-fb__cancel').exists()).toBe(false)
+    })
+
+    test('Arabic or English text keeps its own direction in the message, the reply and the box', async () => {
+        const w = open({ rows: rows([msg({ status: 'done', reply: 'اضغط على Print في الأعلى.' })]) })
+        expect(w.find('.adm-fb__message').attributes('dir')).toBe('auto')
+        expect(w.find('.adm-fb__reply').attributes('dir')).toBe('auto')
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        expect(w.find('textarea').attributes('dir')).toBe('auto')
     })
 })
 
@@ -83,13 +107,13 @@ describe('filters', () => {
     test('clicking a status asks the server for that status only', async () => {
         const w = open()
         await w.findAll('.adm-fb__stat')[1].trigger('click')
-        expect(router.get).toHaveBeenCalledWith('/admin.feedback.index', { status: 'in_progress', q: undefined }, expect.objectContaining({ preserveScroll: true, replace: true }))
+        expect(router.get).toHaveBeenCalledWith('/admin.feedback.index', { status: 'done', q: undefined }, expect.objectContaining({ preserveScroll: true, replace: true }))
     })
 
     test('clicking the same status again shows everything', async () => {
         const w = open({ filters: { status: 'done', q: '' } })
-        expect(w.findAll('.adm-fb__stat')[2].classes()).toContain('adm-fb__stat--active')
-        await w.findAll('.adm-fb__stat')[2].trigger('click')
+        expect(w.findAll('.adm-fb__stat')[1].classes()).toContain('adm-fb__stat--active')
+        await w.findAll('.adm-fb__stat')[1].trigger('click')
         expect(router.get.mock.calls.at(-1)[1].status).toBeUndefined()
     })
 
@@ -111,34 +135,40 @@ describe('filters', () => {
 })
 
 describe('replying', () => {
-    test('Save sends the reply and the chosen status for that message', async () => {
+    const sent = (over = {}) => msg({ status: 'done', reply: 'It comes in January.', replied_at: '2026-12-10 11:00', ...over })
+
+    test('Send reply sends only the reply for that message', async () => {
         const w = open()
         await w.find('textarea').setValue('Thanks, planned for January.')
-        await w.find('select').setValue('in_progress')
-        await w.find('.adm-fb__actions button').trigger('click')
+        await w.find('.adm-fb__send').trigger('click')
 
         expect(router.patch).toHaveBeenCalledTimes(1)
         const [url, body, options] = router.patch.mock.calls[0]
         expect(url).toBe('/admin.feedback.update/5')
-        expect(body).toEqual({ status: 'in_progress', admin_reply: 'Thanks, planned for January.' })
+        expect(body).toEqual({ admin_reply: 'Thanks, planned for January.' })
         expect(options.preserveScroll).toBe(true)
     })
 
-    test('the status can be changed without a reply', async () => {
+    test('Send reply is locked while the box is empty or only spaces', async () => {
         const w = open()
-        await w.find('select').setValue('done')
-        await w.find('.adm-fb__actions button').trigger('click')
-        expect(router.patch.mock.calls[0][1]).toEqual({ status: 'done', admin_reply: '' })
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeDefined()
+        await w.find('textarea').setValue('   ')
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeDefined()
+        await w.find('textarea').setValue('Thanks')
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeUndefined()
     })
 
-    test('Save is locked while it saves and unlocks afterwards', async () => {
+    test('Send reply is locked while it sends, so a double click sends once', async () => {
         const w = open()
-        await w.find('.adm-fb__actions button').trigger('click')
+        await w.find('textarea').setValue('Thanks')
+        await w.find('.adm-fb__send').trigger('click')
         await nextTick()
-        expect(w.find('.adm-fb__actions button').attributes('disabled')).toBeDefined()
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeDefined()
+        await w.find('.adm-fb__send').trigger('click')
+        expect(router.patch).toHaveBeenCalledTimes(1)
         router.patch.mock.calls[0][2].onFinish()
         await nextTick()
-        expect(w.find('.adm-fb__actions button').attributes('disabled')).toBeUndefined()
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeUndefined()
     })
 
     test('two messages keep their own drafts', async () => {
@@ -146,16 +176,16 @@ describe('replying', () => {
         const boxes = w.findAll('textarea')
         await boxes[0].setValue('Reply one')
         await boxes[1].setValue('Reply two')
-        await w.findAll('.adm-fb__actions button')[1].trigger('click')
+        await w.findAll('.adm-fb__send')[1].trigger('click')
         expect(router.patch.mock.calls[0][0]).toBe('/admin.feedback.update/2')
         expect(router.patch.mock.calls[0][1].admin_reply).toBe('Reply two')
         expect(boxes[0].element.value).toBe('Reply one')
     })
 
-    test('a failed save keeps the typed reply; a saved one is cleared', async () => {
+    test('a failed send keeps the typed reply; a sent one is cleared', async () => {
         const w = open()
         await w.find('textarea').setValue('Thanks, planned for January.')
-        await w.find('.adm-fb__actions button').trigger('click')
+        await w.find('.adm-fb__send').trigger('click')
         const options = router.patch.mock.calls[0][2]
         expect(options.preserveState).toBe(true)
 
@@ -167,6 +197,80 @@ describe('replying', () => {
         options.onFinish()
         await nextTick()
         expect(w.find('textarea').element.value).toBe('')
+    })
+
+    test('Edit reply opens the sent text, and sending it again sends the new text', async () => {
+        const w = open({ rows: rows([sent()]) })
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        expect(w.find('textarea').element.value).toBe('It comes in January.')
+        await w.find('textarea').setValue('It comes in February.')
+        await w.find('.adm-fb__send').trigger('click')
+        expect(router.patch.mock.calls[0][1]).toEqual({ admin_reply: 'It comes in February.' })
+    })
+
+    test('Send reply stays locked while the edited text is the same as the sent one', async () => {
+        const w = open({ rows: rows([sent()]) })
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeDefined()
+        await w.find('textarea').setValue('  It comes in January.  ')
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeDefined()
+        await w.find('textarea').setValue('It comes in February.')
+        expect(w.find('.adm-fb__send').attributes('disabled')).toBeUndefined()
+    })
+
+    test('after a successful send the editor closes', async () => {
+        const w = open({ rows: rows([sent()]) })
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        await w.find('textarea').setValue('It comes in February.')
+        await w.find('.adm-fb__send').trigger('click')
+        router.patch.mock.calls[0][2].onSuccess()
+        router.patch.mock.calls[0][2].onFinish()
+        await nextTick()
+        expect(w.find('textarea').exists()).toBe(false)
+        expect(w.find('.adm-fb__edit-btn').exists()).toBe(true)
+    })
+
+    test('a failed send keeps the editor open with the new text', async () => {
+        const w = open({ rows: rows([sent()]) })
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        await w.find('textarea').setValue('It comes in February.')
+        await w.find('.adm-fb__send').trigger('click')
+        router.patch.mock.calls[0][2].onFinish()
+        await nextTick()
+        expect(w.find('textarea').element.value).toBe('It comes in February.')
+    })
+
+    test('Cancel closes the editor and the next Edit starts from the sent text', async () => {
+        const w = open({ rows: rows([sent()]) })
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        await w.find('textarea').setValue('Half an edit')
+        await w.find('.adm-fb__cancel').trigger('click')
+        expect(w.find('textarea').exists()).toBe(false)
+        expect(w.find('.adm-fb__reply').text()).toBe('It comes in January.')
+        expect(router.patch).not.toHaveBeenCalled()
+
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        expect(w.find('textarea').element.value).toBe('It comes in January.')
+    })
+
+    test('Edit reply puts the cursor in the box, Cancel puts it back on Edit reply', async () => {
+        // Focus needs the page in the real document.
+        const w = mount(Page, {
+            attachTo: document.body,
+            props: { rows: rows([sent()]), counts, filters: { status: '', q: '' } },
+            global: { plugins: [freshPinia()], mocks: { route: globalThis.route }, stubs: { Link: true, ...layout } },
+        })
+        await w.find('.adm-fb__edit-btn').trigger('click')
+        await nextTick()
+        expect(document.activeElement).toBe(w.find('textarea').element)
+        await w.find('.adm-fb__cancel').trigger('click')
+        await nextTick()
+        expect(document.activeElement).toBe(w.find('.adm-fb__edit-btn').element)
+        w.unmount()
+    })
+
+    test('a message without a reply has no Cancel', () => {
+        expect(open().find('.adm-fb__cancel').exists()).toBe(false)
     })
 
     test('a reply is limited to 2000 characters', () => {

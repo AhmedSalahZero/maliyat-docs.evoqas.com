@@ -13,12 +13,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 //  A question, request for clarification or recommendation sent by a
 //  company user (the "Questions & Recommendations" button). The
 //  super admin reads them on /admin/feedback and may reply.
+//  Status: new until the super admin sends a reply, then done.
 // ══════════════════════════════════════════════════════════════════
 class FeedbackMessage extends Model
 {
     use BelongsToCompany;
 
-    public const STATUSES = ['new', 'in_progress', 'done'];
+    public const STATUSES = ['new', 'done'];
 
     protected $fillable = [
         'company_id', 'user_id', 'email', 'mobile', 'message',
