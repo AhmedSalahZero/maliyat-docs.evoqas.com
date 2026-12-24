@@ -45,8 +45,8 @@ class AuthenticatedSessionController extends Controller
 
         $user = $request->user();
 
-        // The saved page belongs to whoever logged out in this browser,
-        // not to the person signing in now.
+        // After a logout, forget the saved page. It is usually the last
+        // person's.
         if ($request->session()->pull('signed_out')) {
             $request->session()->forget('url.intended');
         }
@@ -83,6 +83,10 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        // This route skips the token check (bootstrap/app.php), so stop
+        // another site from logging somebody out.
+        abort_if($request->header('Sec-Fetch-Site') === 'cross-site', 419);
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();

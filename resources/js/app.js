@@ -14,7 +14,6 @@ import { markPwaColdStart, routePwaEntry } from '@/composables/usePwaEntry';
 import { forceScrollToTop, shouldResetScroll } from '@/composables/useScrollToTop';
 import { syncCsrfMetaFromPage } from '@/Utils/csrf';
 import { handleInvalid } from '@/Utils/staleDelete';
-import { expiredLogoutHooks, handleExpiredLogout } from '@/Utils/expiredLogout';
 
 // ══════════════════════════════════════════════════════════════════
 //  Maliyat Docs — Main JS Entry Point
@@ -59,8 +58,6 @@ router.on('invalid', (event) => {
         notify: (message, type) => window.dispatchEvent(new CustomEvent('maliyat:toast', { detail: { message, type } })),
         refresh: () => router.reload({ preserveScroll: true }),
     });
-
-    handleExpiredLogout(event, expiredLogoutHooks(router));
 });
 
 // ── Apply theme and locale before Vue boots ────────────────────

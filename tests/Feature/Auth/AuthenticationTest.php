@@ -215,6 +215,43 @@ class AuthenticationTest extends TestCase
             ->assertRedirect(route('app.dashboard', absolute: false));
     }
 
+    public function test_the_same_holds_after_an_account_was_switched_off(): void
+    {
+        $left = route('app.reports.index');
+        $off  = User::factory()->companyAdmin()->create(['is_active' => false]);
+        $next = User::factory()->companyAdmin()->create();
+
+        $this->actingAs($off)->get($left)->assertRedirect('/login');
+        $this->get($left)->assertRedirect('/login');
+
+        $this->post('/login', ['email' => $next->email, 'password' => 'password'])
+            ->assertRedirect(route('app.dashboard', absolute: false));
+    }
+
+    // Laravel skips the token check while tests run, so these two switch
+    // it back on.
+    public function test_logout_works_with_an_old_token_after_the_session_ran_out(): void
+    {
+        $this->app->instance('env', 'local');
+
+        $this->post('/logout')->assertRedirect('/');
+
+        // Only logout: everything else still needs its token.
+        $this->post('/login', ['email' => 'a@example.com', 'password' => 'x'])->assertStatus(419);
+    }
+
+    public function test_another_site_cannot_log_somebody_out(): void
+    {
+        $user = User::factory()->companyAdmin()->create();
+        $this->app->instance('env', 'local');
+
+        $this->actingAs($user)->post('/logout', [], ['Sec-Fetch-Site' => 'cross-site'])->assertStatus(419);
+        $this->assertAuthenticatedAs($user);
+
+        $this->actingAs($user)->post('/logout', [], ['Sec-Fetch-Site' => 'same-origin'])->assertRedirect('/');
+        $this->assertGuest();
+    }
+
     public function test_a_link_opened_before_signing_in_still_opens_after_it(): void
     {
         $user = User::factory()->companyAdmin()->create();

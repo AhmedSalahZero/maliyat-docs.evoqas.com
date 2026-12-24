@@ -88,6 +88,14 @@ return Application::configure(basePath: dirname(__DIR__))
             EncryptHistory::class,
         ]);
 
+        // ── Logout without a current token ─────────────────────
+        // A page left open longer than the session lasts holds an old
+        // token. Refusing its logout showed "page expired", and with
+        // "Remember me" ticked the person was still signed in. Logout
+        // refuses other sites itself: see
+        // AuthenticatedSessionController::destroy().
+        $middleware->validateCsrfTokens(except: ['logout']);
+
         // ── AuthenticateSession ────────────────────────────────
         //
         // Compares each request's session marker against the user's
