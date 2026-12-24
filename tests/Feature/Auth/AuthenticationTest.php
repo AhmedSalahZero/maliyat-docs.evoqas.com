@@ -139,4 +139,126 @@ class AuthenticationTest extends TestCase
 
         $this->assertGuest();
     }
+
+    // The browser keeps every page opened in a tab, figures included,
+    // for its Back button. After a sign-out the next person on the same
+    // computer could press Back and read them. Signed-in pages are kept
+    // encrypted, and the login page tells the browser to drop the key.
+    public function test_signed_in_pages_are_kept_encrypted_in_the_browser_history(): void
+    {
+        $pages = [
+            route('app.dashboard')   => User::factory()->companyAdmin()->create(),
+            route('admin.dashboard') => User::factory()->superAdmin()->create(),
+        ];
+
+        foreach ($pages as $url => $user) {
+            $page = $this->actingAs($user)->get($url)->assertOk()->inertiaPage();
+
+            $this->assertTrue($page['encryptHistory'], $url);
+            $this->assertFalse($page['clearHistory'], "{$url} must not lock the signed-in person's own Back button");
+        }
+    }
+
+    public function test_logging_out_locks_the_pages_left_in_the_browser_history(): void
+    {
+        $user = User::factory()->companyAdmin()->create();
+
+        $page = $this->actingAs($user)->followingRedirects()->post('/logout')->assertOk()->inertiaPage();
+
+        $this->assertSame('Auth/Login', $page['component']);
+        $this->assertTrue($page['clearHistory']);
+    }
+
+    public function test_a_session_that_ended_without_logout_locks_them_too(): void
+    {
+        // The session ran out.
+        $page = $this->followingRedirects()->get(route('app.dashboard'))->assertOk()->inertiaPage();
+        $this->assertSame('Auth/Login', $page['component']);
+        $this->assertTrue($page['clearHistory']);
+
+        // The account was switched off while signed in.
+        $user = User::factory()->companyAdmin()->create(['is_active' => false]);
+        $page = $this->actingAs($user)->followingRedirects()->get(route('app.dashboard'))->assertOk()->inertiaPage();
+        $this->assertSame('Auth/Login', $page['component']);
+        $this->assertTrue($page['clearHistory']);
+    }
+
+    // Back after a logout asks the server for the old page and gets the
+    // login page again. Inertia corrects the address bar only when that
+    // answer differs from the page on screen, and a login refused from
+    // the old address loses its error message on the way.
+    public function test_every_login_page_is_a_new_page_to_the_browser(): void
+    {
+        $first  = $this->get('/login')->inertiaPage()['props'];
+        $second = $this->get('/login')->inertiaPage()['props'];
+
+        $this->assertNotSame($first['opened_at'], $second['opened_at']);
+    }
+
+    // The page the last person had open must not become the first page
+    // of whoever signs in next: to another company it is a 404.
+    public function test_after_a_logout_the_next_person_starts_on_their_own_home_page(): void
+    {
+        $left = route('app.reports.index');
+        $next = User::factory()->companyAdmin()->create();
+
+        // They pressed Back, which asked for the old page again.
+        $this->actingAs(User::factory()->companyAdmin()->create())->post('/logout');
+        $this->get($left)->assertRedirect('/login');
+        $this->post('/login', ['email' => $next->email, 'password' => 'password'])
+            ->assertRedirect(route('app.dashboard', absolute: false));
+        $this->post('/logout');
+
+        // The session had already run out when Logout was pressed.
+        $this->from($left)->post('/logout')->assertRedirect('/');
+        $this->post('/login', ['email' => $next->email, 'password' => 'password'])
+            ->assertRedirect(route('app.dashboard', absolute: false));
+    }
+
+    public function test_the_same_holds_after_an_account_was_switched_off(): void
+    {
+        $left = route('app.reports.index');
+        $off  = User::factory()->companyAdmin()->create(['is_active' => false]);
+        $next = User::factory()->companyAdmin()->create();
+
+        $this->actingAs($off)->get($left)->assertRedirect('/login');
+        $this->get($left)->assertRedirect('/login');
+
+        $this->post('/login', ['email' => $next->email, 'password' => 'password'])
+            ->assertRedirect(route('app.dashboard', absolute: false));
+    }
+
+    // Laravel skips the token check while tests run, so these two switch
+    // it back on.
+    public function test_logout_works_with_an_old_token_after_the_session_ran_out(): void
+    {
+        $this->app->instance('env', 'local');
+
+        $this->post('/logout')->assertRedirect('/');
+
+        // Only logout: everything else still needs its token.
+        $this->post('/login', ['email' => 'a@example.com', 'password' => 'x'])->assertStatus(419);
+    }
+
+    public function test_another_site_cannot_log_somebody_out(): void
+    {
+        $user = User::factory()->companyAdmin()->create();
+        $this->app->instance('env', 'local');
+
+        $this->actingAs($user)->post('/logout', [], ['Sec-Fetch-Site' => 'cross-site'])->assertStatus(419);
+        $this->assertAuthenticatedAs($user);
+
+        $this->actingAs($user)->post('/logout', [], ['Sec-Fetch-Site' => 'same-origin'])->assertRedirect('/');
+        $this->assertGuest();
+    }
+
+    public function test_a_link_opened_before_signing_in_still_opens_after_it(): void
+    {
+        $user = User::factory()->companyAdmin()->create();
+
+        $this->get(route('app.reports.index'))->assertRedirect('/login');
+
+        $this->post('/login', ['email' => $user->email, 'password' => 'password'])
+            ->assertRedirect(route('app.reports.index'));
+    }
 }

@@ -67,8 +67,8 @@ function toggleLocale() {
 
 async function logout() {
     close();
-    // Before the post, not after: the logout response redirects and
-    // tears this page down. See composables/usePrivateCache.js for
+    // Before the post, not after, so the saved pages are gone before
+    // anybody else can sign in. See composables/usePrivateCache.js for
     // what is being purged and why it has to happen on every
     // sign-out.
     await purgeSessionArtifacts();

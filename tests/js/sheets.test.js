@@ -90,6 +90,16 @@ describe('Menu sheet', () => {
         expect(router.post).toHaveBeenCalledWith('/logout')
     })
 
+    test('Log out is sent while the background worker is still installing', async () => {
+        Object.defineProperty(window, 'caches', { configurable: true, value: { keys: async () => [] } })
+        Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistrations: async () => [{ unregister: () => new Promise(() => {}) }] } })
+        const w = open(MenuSheet)
+        await w.find('.menu-sheet__logout').trigger('click')
+        await flushPromises()
+        delete navigator.serviceWorker
+        expect(router.post).toHaveBeenCalledWith('/logout')
+    })
+
     test('sign-out still happens if clearing fails', async () => {
         Object.defineProperty(window, 'caches', { configurable: true, value: { keys: async () => { throw new Error('x') } } })
         const w = open(MenuSheet)

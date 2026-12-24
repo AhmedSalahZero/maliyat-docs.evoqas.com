@@ -44,6 +44,7 @@ class EnsureMember
 
             $request->session()->invalidate();
             $request->session()->regenerateToken();
+            $request->session()->put('signed_out', true); // read when the next person signs in
 
             return redirect()->route('login')
                 ->withErrors([

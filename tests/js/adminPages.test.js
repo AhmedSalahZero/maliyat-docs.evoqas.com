@@ -6,6 +6,7 @@
 //  permanent delete that needs the company name typed).
 // ══════════════════════════════════════════════════════════════════
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { saved, openPage, state, signedIn } from './_pageHelpers.js'
 
 vi.mock('@inertiajs/vue3', async () => (await import('./_pageHelpers.js')).inertiaMock)
@@ -14,6 +15,7 @@ import { router } from '@inertiajs/vue3'
 import AdminDashboard from '@/Pages/Admin/Dashboard.vue'
 import Activity from '@/Pages/Admin/Activity/Index.vue'
 import Companies from '@/Pages/Admin/Companies/Index.vue'
+import AdminLayout from '@/Layouts/AdminLayout.vue'
 
 const layout = { AdminLayout: { template: '<div><slot /></div>' } }
 const open = (page, props) => openPage(page, props, layout)
@@ -38,6 +40,20 @@ describe('Platform overview', () => {
 
     test('with nothing yet it shows zeros', () => {
         expect(open(AdminDashboard, {}).findAll('.adm-kpi-card__value').map((e) => e.text())).toEqual(['0', '0', '0'])
+    })
+})
+
+describe('Logout button', () => {
+    test('is sent while the background worker is still installing', async () => {
+        router.post.mockReset()
+        Object.defineProperty(window, 'caches', { configurable: true, value: { keys: async () => [] } })
+        Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistrations: async () => [{ unregister: () => new Promise(() => {}) }] } })
+        const route = (name) => (name ? `/${name}` : { current: () => false })
+        const w = openPage(AdminLayout, {}, {}, { mocks: { route } })
+        await btn(w, 'Logout').trigger('click')
+        await flushPromises()
+        delete navigator.serviceWorker
+        expect(router.post).toHaveBeenCalledWith('/logout')
     })
 })
 

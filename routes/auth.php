@@ -70,7 +70,10 @@ Route::middleware('auth')->group(function () {
     Route::post('confirm-password', [ConfirmablePasswordController::class, 'store']);
 
     Route::put('password', [PasswordController::class, 'update'])->name('password.update');
-
-    Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])
-        ->name('logout');
 });
+
+// Outside the "auth" group: with the session already over, that group
+// would answer a logout by saving the page it came from as the next
+// person's first page.
+Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])
+    ->name('logout');

@@ -64,6 +64,46 @@ describe('sign-out clean-up (usePrivateCache)', () => {
         await purgeSessionArtifacts()
         expect(deleted).toEqual(['a'])
     })
+
+    // The browser holds unregister() until the worker has finished
+    // installing, which means downloading every file of the app first.
+    test('sign-out does not wait for a worker that is still installing', async () => {
+        const { purgeSessionArtifacts } = await import('@/composables/usePrivateCache.js')
+        const deleted = fakeCaches(['inertia-pages'])
+        const unregister = vi.fn(() => new Promise(() => {}))
+        Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistrations: async () => [{ unregister }] } })
+        const done = vi.fn()
+        purgeSessionArtifacts().then(done)
+        await new Promise((r) => setTimeout(r, 50))
+        expect(done).toHaveBeenCalled()
+        expect(deleted).toEqual(['inertia-pages'])
+        expect(unregister).toHaveBeenCalledTimes(1)
+    })
+
+    test('saved pages are gone before sign-out goes on', async () => {
+        const { purgeSessionArtifacts } = await import('@/composables/usePrivateCache.js')
+        fakeWorkers(0)
+        let gone = false
+        Object.defineProperty(window, 'caches', { configurable: true, value: {
+            keys: async () => ['inertia-pages'],
+            delete: () => new Promise((r) => setTimeout(() => { gone = true; r(true) }, 100)),
+        } })
+        await purgeSessionArtifacts()
+        expect(gone).toBe(true)
+    })
+
+    test('clearing saved pages holds sign-out for one second at most', async () => {
+        vi.useFakeTimers()
+        const { purgeSessionArtifacts } = await import('@/composables/usePrivateCache.js')
+        fakeWorkers(0)
+        Object.defineProperty(window, 'caches', { configurable: true, value: { keys: () => new Promise(() => {}) } })
+        const done = vi.fn()
+        purgeSessionArtifacts().then(done)
+        await vi.advanceTimersByTimeAsync(900)
+        expect(done).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(done).toHaveBeenCalled()
+    })
 })
 
 describe('where the installed app opens (usePwaEntry)', () => {
