@@ -14,6 +14,7 @@ import { markPwaColdStart, routePwaEntry } from '@/composables/usePwaEntry';
 import { forceScrollToTop, shouldResetScroll } from '@/composables/useScrollToTop';
 import { syncCsrfMetaFromPage } from '@/Utils/csrf';
 import { handleInvalid } from '@/Utils/staleDelete';
+import { handleExpiredLogout } from '@/Utils/expiredLogout';
 
 // ══════════════════════════════════════════════════════════════════
 //  Maliyat Docs — Main JS Entry Point
@@ -57,6 +58,13 @@ router.on('invalid', (event) => {
         locale: localStorage.getItem('ip_locale') ?? 'en',
         notify: (message, type) => window.dispatchEvent(new CustomEvent('maliyat:toast', { detail: { message, type } })),
         refresh: () => router.reload({ preserveScroll: true }),
+    });
+
+    // Any page answer renews the token cookie; /login is the lightest one.
+    handleExpiredLogout(event, {
+        refreshToken: () => fetch('/login', { credentials: 'same-origin', cache: 'no-store' }),
+        retry: (headers) => router.post('/logout', {}, { headers }),
+        goHome: () => { window.location.href = '/'; },
     });
 });
 

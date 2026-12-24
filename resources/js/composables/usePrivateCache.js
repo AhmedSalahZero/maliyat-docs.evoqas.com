@@ -61,6 +61,10 @@ export async function clearPrivateCaches() {
  * cached pages. Unregistering means the next load goes to the
  * network and picks up the current worker instead.
  *
+ * Can take as long as a full download of the app: the browser holds
+ * unregister() until a worker that is still installing has fetched
+ * every file on its list. Never make somebody wait for it.
+ *
  * @returns {Promise<void>}
  */
 export async function unregisterServiceWorkers() {
@@ -74,18 +78,28 @@ export async function unregisterServiceWorkers() {
     }
 }
 
+/** The longest a sign-out waits for the saved pages to be deleted. */
+const CLEAR_LIMIT_MS = 1000;
+
 /**
  * Everything that has to be forgotten when a session ends.
  *
- * Call this immediately BEFORE posting to /logout, not after: the
- * logout response redirects and tears the page down, so work started
- * afterwards is not guaranteed to finish.
+ * Call this immediately BEFORE posting to /logout, not after, so the
+ * saved pages are gone before anybody else can sign in.
+ *
+ * The workers are switched off without waiting. Waiting used to leave
+ * the Logout button dead until the app had finished downloading in
+ * the background (seconds on a normal line, for ever on a bad one).
+ * The browser finishes that job by itself, and the current worker
+ * does not save pages.
  *
  * @returns {Promise<void>}
  */
 export async function purgeSessionArtifacts() {
-    await Promise.all([
+    unregisterServiceWorkers();
+
+    await Promise.race([
         clearPrivateCaches(),
-        unregisterServiceWorkers(),
+        new Promise((resolve) => setTimeout(resolve, CLEAR_LIMIT_MS)),
     ]);
 }
