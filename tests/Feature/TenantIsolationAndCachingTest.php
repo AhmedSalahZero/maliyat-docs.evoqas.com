@@ -169,7 +169,7 @@ class TenantIsolationAndCachingTest extends TestCase
             $this->assertMatchesRegularExpression(
                 '/await\s+purgeSessionArtifacts\(\)\s*;[\s\S]{0,200}?router\.post\(\s*route\(\s*[\'"]logout[\'"]/',
                 $source,
-                "{$file} must purge BEFORE posting to /logout — the response redirects and tears the page down"
+                "{$file} must purge BEFORE posting to /logout — the saved pages have to be gone before anybody else signs in"
             );
         }
     }

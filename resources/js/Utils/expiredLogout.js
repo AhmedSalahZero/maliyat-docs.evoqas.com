@@ -13,6 +13,9 @@
 /** Marks the second attempt, so a second refusal is not retried for ever. */
 export const RETRY_HEADER = 'X-Logout-Retry';
 
+/** The longest to wait for a fresh token: nothing moves on screen meanwhile. */
+const TOKEN_LIMIT_MS = 5000;
+
 function pathOf(url) {
     try {
         return new URL(url, window.location.origin).pathname;
@@ -46,7 +49,10 @@ export async function handleExpiredLogout(event, { refreshToken, retry, goHome }
     }
 
     try {
-        await refreshToken();
+        await Promise.race([
+            refreshToken(),
+            new Promise((_, reject) => setTimeout(reject, TOKEN_LIMIT_MS)),
+        ]);
     } catch {
         goHome();
         return true;
@@ -56,3 +62,11 @@ export async function handleExpiredLogout(event, { refreshToken, retry, goHome }
 
     return true;
 }
+
+/** What the app passes to handleExpiredLogout(). */
+export const expiredLogoutHooks = (router) => ({
+    // Any page answer renews the token cookie; /login is the lightest one.
+    refreshToken: () => fetch('/login', { credentials: 'same-origin', cache: 'no-store' }),
+    retry: (headers) => router.post('/logout', {}, { headers }),
+    goHome: () => { window.location.href = '/'; },
+});

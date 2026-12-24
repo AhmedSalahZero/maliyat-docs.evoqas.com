@@ -14,7 +14,7 @@ import { markPwaColdStart, routePwaEntry } from '@/composables/usePwaEntry';
 import { forceScrollToTop, shouldResetScroll } from '@/composables/useScrollToTop';
 import { syncCsrfMetaFromPage } from '@/Utils/csrf';
 import { handleInvalid } from '@/Utils/staleDelete';
-import { handleExpiredLogout } from '@/Utils/expiredLogout';
+import { expiredLogoutHooks, handleExpiredLogout } from '@/Utils/expiredLogout';
 
 // ══════════════════════════════════════════════════════════════════
 //  Maliyat Docs — Main JS Entry Point
@@ -60,12 +60,7 @@ router.on('invalid', (event) => {
         refresh: () => router.reload({ preserveScroll: true }),
     });
 
-    // Any page answer renews the token cookie; /login is the lightest one.
-    handleExpiredLogout(event, {
-        refreshToken: () => fetch('/login', { credentials: 'same-origin', cache: 'no-store' }),
-        retry: (headers) => router.post('/logout', {}, { headers }),
-        goHome: () => { window.location.href = '/'; },
-    });
+    handleExpiredLogout(event, expiredLogoutHooks(router));
 });
 
 // ── Apply theme and locale before Vue boots ────────────────────

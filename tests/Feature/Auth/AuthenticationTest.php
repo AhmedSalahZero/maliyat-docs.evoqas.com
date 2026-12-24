@@ -182,4 +182,46 @@ class AuthenticationTest extends TestCase
         $this->assertSame('Auth/Login', $page['component']);
         $this->assertTrue($page['clearHistory']);
     }
+
+    // Back after a logout asks the server for the old page and gets the
+    // login page again. Inertia corrects the address bar only when that
+    // answer differs from the page on screen, and a login refused from
+    // the old address loses its error message on the way.
+    public function test_every_login_page_is_a_new_page_to_the_browser(): void
+    {
+        $first  = $this->get('/login')->inertiaPage()['props'];
+        $second = $this->get('/login')->inertiaPage()['props'];
+
+        $this->assertNotSame($first['opened_at'], $second['opened_at']);
+    }
+
+    // The page the last person had open must not become the first page
+    // of whoever signs in next: to another company it is a 404.
+    public function test_after_a_logout_the_next_person_starts_on_their_own_home_page(): void
+    {
+        $left = route('app.reports.index');
+        $next = User::factory()->companyAdmin()->create();
+
+        // They pressed Back, which asked for the old page again.
+        $this->actingAs(User::factory()->companyAdmin()->create())->post('/logout');
+        $this->get($left)->assertRedirect('/login');
+        $this->post('/login', ['email' => $next->email, 'password' => 'password'])
+            ->assertRedirect(route('app.dashboard', absolute: false));
+        $this->post('/logout');
+
+        // The session had already run out when Logout was pressed.
+        $this->from($left)->post('/logout')->assertRedirect('/');
+        $this->post('/login', ['email' => $next->email, 'password' => 'password'])
+            ->assertRedirect(route('app.dashboard', absolute: false));
+    }
+
+    public function test_a_link_opened_before_signing_in_still_opens_after_it(): void
+    {
+        $user = User::factory()->companyAdmin()->create();
+
+        $this->get(route('app.reports.index'))->assertRedirect('/login');
+
+        $this->post('/login', ['email' => $user->email, 'password' => 'password'])
+            ->assertRedirect(route('app.reports.index'));
+    }
 }
