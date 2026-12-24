@@ -2,14 +2,11 @@
 
 namespace App\Providers;
 
-use App\Listeners\RecordSuccessfulLogin;
 use App\Services\UserLoginFrequencyService;
 use App\Support\EmailStyles;
 use App\Support\PasswordRules;
-use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
@@ -27,8 +24,6 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        Event::listen(Login::class, RecordSuccessfulLogin::class);
-
         // Keep the payment method a money record had before an edit
         // changed it, for JournalService::walletAccountFor().
         foreach ([

@@ -31,6 +31,14 @@ class VerifyEmailCodeController extends Controller
                 : redirect()->route('app.dashboard');
         }
 
+        // Someone already signed in is redirected here without a code
+        // being sent, and the screen says one was.
+        if ($user = $request->user()) {
+            if (! $this->verificationService->hasActiveCode($user)) {
+                $this->verificationService->sendForLogin($user);
+            }
+        }
+
         $email = AuthVerification::pendingEmail($request);
 
         return Inertia::render('Auth/VerifyEmail', [

@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Auth;
 
 use App\Http\Requests\Concerns\SetsLocaleFromRequest;
+use App\Models\User;
 use App\Services\Auth\EmailVerificationService;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Foundation\Http\FormRequest;
@@ -38,7 +39,23 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        // The refusals below are decided before anyone is signed in. A
+        // sign-in that is refused straight after still fires the Login
+        // event, which records a visit that never happened.
+        $user = null;
+
+        $signedIn = Auth::attemptWhen(
+            $this->only('email', 'password'),
+            function (User $found) use (&$user) {
+                $user = $found;
+
+                return $found->hasVerifiedEmail() && $found->accessDenialReason() === null;
+            },
+            $this->boolean('remember')
+        );
+
+        // The callback only runs once the password was right.
+        if (! $signedIn && $user === null) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
@@ -46,11 +63,7 @@ class LoginRequest extends FormRequest
             ]);
         }
 
-        $user = Auth::user();
-
-        if ($user && ! $user->hasVerifiedEmail()) {
-            Auth::logout();
-
+        if (! $user->hasVerifiedEmail()) {
             $this->applyRequestLocale(
                 $this->input('locale') ?: $user->language
             );
@@ -73,9 +86,7 @@ class LoginRequest extends FormRequest
         // company's — see User::accessDenialReason(). A deactivated
         // company must not be able to sign in through any of its
         // employees, which the old user-only check allowed.
-        if ($user && ($denialReason = $user->accessDenialReason())) {
-            Auth::logout();
-
+        if ($denialReason = $user->accessDenialReason()) {
             throw ValidationException::withMessages([
                 'email' => __($denialReason),
             ]);
