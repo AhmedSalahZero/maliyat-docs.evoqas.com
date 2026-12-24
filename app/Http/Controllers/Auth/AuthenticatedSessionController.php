@@ -18,6 +18,11 @@ class AuthenticatedSessionController extends Controller
      */
     public function create(): Response
     {
+        // Every ended session comes through here (logout, a session that
+        // ran out, an account switched off). Lock the pages it left in
+        // the browser, so Back cannot show them to the next person.
+        Inertia::clearHistory();
+
         return Inertia::render('Auth/Login', [
             'canResetPassword' => Route::has('password.request'),
             'status' => session('status'),

@@ -139,4 +139,47 @@ class AuthenticationTest extends TestCase
 
         $this->assertGuest();
     }
+
+    // The browser keeps every page opened in a tab, figures included,
+    // for its Back button. After a sign-out the next person on the same
+    // computer could press Back and read them. Signed-in pages are kept
+    // encrypted, and the login page tells the browser to drop the key.
+    public function test_signed_in_pages_are_kept_encrypted_in_the_browser_history(): void
+    {
+        $pages = [
+            route('app.dashboard')   => User::factory()->companyAdmin()->create(),
+            route('admin.dashboard') => User::factory()->superAdmin()->create(),
+        ];
+
+        foreach ($pages as $url => $user) {
+            $page = $this->actingAs($user)->get($url)->assertOk()->inertiaPage();
+
+            $this->assertTrue($page['encryptHistory'], $url);
+            $this->assertFalse($page['clearHistory'], "{$url} must not lock the signed-in person's own Back button");
+        }
+    }
+
+    public function test_logging_out_locks_the_pages_left_in_the_browser_history(): void
+    {
+        $user = User::factory()->companyAdmin()->create();
+
+        $page = $this->actingAs($user)->followingRedirects()->post('/logout')->assertOk()->inertiaPage();
+
+        $this->assertSame('Auth/Login', $page['component']);
+        $this->assertTrue($page['clearHistory']);
+    }
+
+    public function test_a_session_that_ended_without_logout_locks_them_too(): void
+    {
+        // The session ran out.
+        $page = $this->followingRedirects()->get(route('app.dashboard'))->assertOk()->inertiaPage();
+        $this->assertSame('Auth/Login', $page['component']);
+        $this->assertTrue($page['clearHistory']);
+
+        // The account was switched off while signed in.
+        $user = User::factory()->companyAdmin()->create(['is_active' => false]);
+        $page = $this->actingAs($user)->followingRedirects()->get(route('app.dashboard'))->assertOk()->inertiaPage();
+        $this->assertSame('Auth/Login', $page['component']);
+        $this->assertTrue($page['clearHistory']);
+    }
 }

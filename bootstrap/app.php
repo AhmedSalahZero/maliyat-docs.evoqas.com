@@ -14,6 +14,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
+use Inertia\Middleware\EncryptHistory;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -75,6 +76,16 @@ return Application::configure(basePath: dirname(__DIR__))
         // whole fix.
         $middleware->web(append: [
             NoStoreForAuthenticated::class,
+        ]);
+
+        // ── EncryptHistory ─────────────────────────────────────
+        // The browser keeps every page opened in a tab, figures
+        // included, so its Back button can show it again without
+        // asking the server. Kept encrypted, those copies become
+        // unreadable once the login page drops the key: see
+        // AuthenticatedSessionController::create().
+        $middleware->web(append: [
+            EncryptHistory::class,
         ]);
 
         // ── AuthenticateSession ────────────────────────────────
