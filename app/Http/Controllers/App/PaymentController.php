@@ -16,6 +16,7 @@ use App\Services\CashBalanceGuard;
 use App\Services\CompanyLock;
 use App\Services\CustomerCreditService;
 use App\Services\JournalService;
+use App\Services\PaymentRecorderService;
 use App\Support\FinancialRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -51,6 +52,7 @@ class PaymentController extends Controller
         private readonly JournalService $journal,
         private readonly CashBalanceGuard $cash,
         private readonly CompanyLock $companyLock,
+        private readonly PaymentRecorderService $paymentRecorder,
     ) {}
 
     /**
@@ -264,6 +266,7 @@ class PaymentController extends Controller
                     ]);
 
                     $this->journal->postCustomerCreditApplied($payment);
+                    $this->paymentRecorder->syncDueDate($sale);
                 });
 
                 return back()->with('success', 'Invoice paid from customer credit.');
@@ -294,6 +297,7 @@ class PaymentController extends Controller
                     ]);
 
                     $this->journal->postSaleReceipt($payment);
+                    $this->paymentRecorder->syncDueDate($sale);
                 }
 
                 if ($extra > 0) {
@@ -380,6 +384,7 @@ class PaymentController extends Controller
                 ]);
 
                 $this->journal->postBillPayment($payment);
+                $this->paymentRecorder->syncDueDate($payable);
             });
 
             return back()->with('success', 'Payment recorded against bill.');
@@ -460,6 +465,7 @@ class PaymentController extends Controller
             ]);
 
             $this->repost($payment->fresh());
+            $this->paymentRecorder->syncDueDateFor($payment);
 
             return null;
         }, 'amount', 'errors.cash_not_enough_edit');
@@ -541,6 +547,7 @@ class PaymentController extends Controller
 
             $this->journal->reverseEntriesFor($payment);
             $payment->delete();
+            $this->paymentRecorder->syncDueDateFor($payment);
 
             return null;
         }, 'amount', 'errors.cash_not_enough_delete');

@@ -15,6 +15,9 @@
 //  ...) — see Company.currency — falling back to 'EGP' only if
 //  that's somehow missing.
 //
+//  Arabic screens use the digits 1 2 3 too, like the dates and the
+//  exported files (client's review, December 2026).
+//
 //  Two formatters, because the pages actually wanted two different
 //  shapes, not one:
 //    - money(v)                    → "3,453,321.10" (always 2
@@ -39,7 +42,7 @@ export function useMoneyFormat() {
     const { locale } = useAppTranslations();
 
     const currency = computed(() => page.props.auth?.user?.company?.currency ?? 'EGP');
-    const intlLocale = computed(() => (locale.value === 'ar' ? 'ar-EG' : 'en-US'));
+    const intlLocale = computed(() => (locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US'));
 
     function money(v) {
         return new Intl.NumberFormat(intlLocale.value, {

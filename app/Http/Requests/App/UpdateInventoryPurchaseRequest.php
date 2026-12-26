@@ -82,6 +82,7 @@ class UpdateInventoryPurchaseRequest extends FormRequest
 
             $this->rejectRemovingStockAlreadySold($validator);
             $this->rejectDateAfterPayments($validator, $this->route('inventoryPurchase'));
+            $this->rejectInstallmentDueDate($validator, $this->route('inventoryPurchase'));
         });
     }
 

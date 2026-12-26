@@ -1,7 +1,7 @@
 <template>
   <!-- Samsung Browser — open in Chrome -->
   <Transition name="pwa-slide">
-    <div v-if="isSamsungBrowser && !samsungDismissed" class="pwa-banner pwa-banner--chrome">
+    <div v-if="onDashboard && isSamsungBrowser && !isSnoozed" class="pwa-banner pwa-banner--chrome">
       <div class="pwa-banner__icon">🌐</div>
       <div class="pwa-banner__text">
         <div class="pwa-banner__title">
@@ -15,7 +15,7 @@
         <button type="button" class="pwa-banner__btn pwa-banner__btn--install" @click="openInChrome">
           {{ isRTL ? 'افتح' : 'Open' }}
         </button>
-        <button type="button" class="pwa-banner__btn pwa-banner__btn--dismiss" @click="samsungDismissed = true">
+        <button type="button" class="pwa-banner__btn pwa-banner__btn--dismiss" @click="dismiss">
           {{ isRTL ? 'لاحقاً' : 'Later' }}
         </button>
       </div>
@@ -24,7 +24,7 @@
 
   <!-- Android — native install prompt -->
   <Transition name="pwa-slide">
-    <div v-if="showBanner && !isSamsungBrowser" class="pwa-banner">
+    <div v-if="onDashboard && showBanner && !isSamsungBrowser" class="pwa-banner">
       <div class="pwa-banner__icon">⚡</div>
       <div class="pwa-banner__text">
         <div class="pwa-banner__title">
@@ -47,7 +47,7 @@
 
   <!-- iOS — manual install guide -->
   <Transition name="pwa-slide">
-    <div v-if="showIosBanner && !isSamsungBrowser" class="pwa-banner pwa-banner--ios">
+    <div v-if="onDashboard && showIosBanner && !isSamsungBrowser" class="pwa-banner pwa-banner--ios">
       <div class="pwa-banner__icon">📱</div>
       <div class="pwa-banner__text">
         <div class="pwa-banner__title">
@@ -55,7 +55,7 @@
         </div>
         <div v-if="isRTL" class="pwa-banner__steps">
           <div class="pwa-banner__step">
-            <span class="pwa-banner__step-num">١</span>
+            <span class="pwa-banner__step-num">1</span>
             اضغط على زر المشاركة
             <svg class="pwa-banner__share-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
@@ -65,7 +65,7 @@
             في شريط Safari
           </div>
           <div class="pwa-banner__step">
-            <span class="pwa-banner__step-num">٢</span>
+            <span class="pwa-banner__step-num">2</span>
             اختر «إضافة إلى الشاشة الرئيسية»
           </div>
         </div>
@@ -87,7 +87,7 @@
         </div>
       </div>
       <div class="pwa-banner__actions">
-        <button type="button" class="pwa-banner__btn pwa-banner__btn--dismiss" @click="dismissIos">
+        <button type="button" class="pwa-banner__btn pwa-banner__btn--dismiss" @click="dismiss">
           {{ isRTL ? 'فهمت' : 'Got it' }}
         </button>
       </div>
@@ -96,22 +96,24 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { router } from '@inertiajs/vue3'
+import { computed, onMounted } from 'vue'
+import { router, usePage } from '@inertiajs/vue3'
 import { initPwaInstallListener, usePwaInstall } from '@/composables/usePwaInstall'
 import { useAuthStore } from '@/stores/useAuthStore'
 
 const authStore = useAuthStore()
 const isRTL = computed(() => authStore.locale === 'ar')
 
-const { showBanner, showIosBanner, install: promptInstall, dismiss, dismissIos } = usePwaInstall()
+const { showBanner, showIosBanner, isSnoozed, install: promptInstall, dismiss } = usePwaInstall()
+
+// Only on the dashboard: on the other screens it sat over the Save button.
+const page = usePage()
+const onDashboard = computed(() => page.component === 'App/Dashboard')
 
 const isSamsungBrowser = computed(() => {
   if (typeof navigator === 'undefined') return false
   return /SamsungBrowser/i.test(navigator.userAgent || '')
 })
-
-const samsungDismissed = ref(false)
 
 function openInChrome() {
   const url = window.location.href

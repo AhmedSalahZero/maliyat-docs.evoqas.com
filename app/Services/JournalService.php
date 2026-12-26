@@ -574,9 +574,9 @@ class JournalService
 
     /**
      * One month's straight-line depreciation for one equipment/
-     * vehicle purchase — entirely invisible to the user, posted by
-     * the scheduled depreciation command, never shown as a UI field
-     * anywhere. Moves value from the asset into an expense via the
+     * vehicle purchase, posted when the asset is saved and by the
+     * daily catch-up. Equipment & vehicles shows the monthly amount
+     * under the useful life. Moves value from the asset into an expense via the
      * standard contra-asset (Accumulated Depreciation) rather than
      * crediting Equipment directly, so the asset's original cost
      * stays visible on the books even as it depreciates.
@@ -1045,7 +1045,7 @@ class JournalService
 
         return Account::query()->firstOrCreate(
             ['company_id' => $category->company_id, 'code' => "EXP-{$category->id}"],
-            ['name' => $category->name, 'type' => 'expense'],
+            ['name' => $category->name, 'name_ar' => $category->name_ar, 'type' => 'expense'],
         );
     }
 

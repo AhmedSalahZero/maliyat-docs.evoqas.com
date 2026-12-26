@@ -22,6 +22,8 @@
 //  rather than flush against the header.
 // ══════════════════════════════════════════════════════════════════
 
+import { nextTick } from 'vue';
+
 /** Clearance above the target: the sticky header plus a small gap. */
 const BREATHING_ROOM = 12;
 
@@ -56,4 +58,21 @@ export function scrollToForm(target) {
 
         window.scrollTo({ top: Math.max(top, 0), behavior: 'smooth' });
     });
+}
+
+/**
+ * After a refused save, bring the reason to the middle of the screen.
+ * It appears above the Save button and pushes it down, and on a phone the
+ * bottom bar then covers it.
+ *
+ * A message shown by its own field (no supplier, no date) is not in the
+ * box, so without a box the first of those is brought into view.
+ *
+ * @param {import('vue').Ref<HTMLElement|null>} target  The message box.
+ * @param {import('vue').Ref<HTMLElement|null>} form    The form container.
+ */
+export async function scrollToProblem(target, form) {
+    await nextTick();
+    const el = target?.value ?? form?.value?.querySelector('.form-error');
+    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
 }

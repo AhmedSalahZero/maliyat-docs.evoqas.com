@@ -36,7 +36,8 @@ import ReturnModal from '@/Components/App/ReturnModal.vue';
 import { useAppTranslations } from '@/composables/useAppTranslations';
 import { useMoneyFormat } from '@/composables/useMoneyFormat';
 import { todayIso, addDaysIso } from '@/Utils/date';
-import { scrollToForm } from '@/composables/useScrollToForm';
+import { isUnusualVat } from '@/Utils/vat';
+import { scrollToForm, scrollToProblem } from '@/composables/useScrollToForm';
 import { usePermissions } from '@/composables/usePermissions';
 import { useBusinessType } from '@/composables/useBusinessType';
 
@@ -73,6 +74,9 @@ function fmt(template, repl) {
 
 const vendorList = ref([...props.vendors]);
 const itemList = ref([...props.items]);
+// The page stays open after a save, so the list has to follow the server:
+// units and average cost change with every purchase.
+watch(() => props.items, (items) => { itemList.value = [...items]; });
 const channelList = ref([...props.paymentChannels]);
 const creatingVendor = ref(false);
 const creatingItemForRow = ref(null);
@@ -232,14 +236,42 @@ function lineExplain(line) {
     return { stockText, costText };
 }
 
-// Selecting an item pre-fills its last-used UOM definition.
+// An item nobody has bought yet carries the server's starting values, which
+// say nothing about how it is packed.
+function hasOwnUnit(item) {
+    return !!item?.uom
+        && !(item.uom === 'Carton' && Number(item.qty_per_uom) === 1 && item.base_unit_name === 'unit');
+}
+
+// The unit each line got from its item, not from the user.
+const filledUnits = new WeakMap();
+
+// Another item has a different pack, so a unit filled in by the last one
+// goes back to the start. One the user typed or changed stays.
+function dropFilledUnit(line) {
+    const filled = filledUnits.get(line);
+    filledUnits.delete(line);
+
+    if (filled && line.uom === filled.uom && Number(line.qty_per_uom) === filled.qty_per_uom && line.base_unit_name === filled.base_unit_name) {
+        const { uom, qty_per_uom, base_unit_name } = newLine();
+        Object.assign(line, { uom, qty_per_uom, base_unit_name });
+    }
+}
+
+// Selecting an item pre-fills its last-used UOM definition. Without one,
+// what was typed on the line stays.
 function onItemChange(index, itemId) {
-    form.lines[index].item_id = itemId;
+    const line = form.lines[index];
     const item = itemList.value.find((i) => i.id === itemId);
-    if (item) {
-        form.lines[index].uom = item.uom ?? 'Carton';
-        form.lines[index].qty_per_uom = Number(item.qty_per_uom) || 1;
-        form.lines[index].base_unit_name = item.base_unit_name ?? 'unit';
+    line.item_id = itemId;
+    if (!item) return;
+
+    if (hasOwnUnit(item)) {
+        const unit = { uom: item.uom, qty_per_uom: Number(item.qty_per_uom) || 1, base_unit_name: item.base_unit_name ?? 'unit' };
+        Object.assign(line, unit);
+        filledUnits.set(line, unit);
+    } else {
+        dropFilledUnit(line);
     }
 }
 
@@ -260,7 +292,10 @@ async function createItem(name, rowIndex) {
         const type = newItemIsRawMaterial.value[rowIndex] ? 'raw_material' : 'trading';
         const { data } = await axios.post(route('app.items.store'), { name, type }, { headers: { Accept: 'application/json' } });
         itemList.value.push(data);
-        onItemChange(rowIndex, data.id);
+        // Only the item: a new one has no unit of its own yet, and what was
+        // typed on the line (pieces per carton, unit, price) must stay.
+        form.lines[rowIndex].item_id = data.id;
+        dropFilledUnit(form.lines[rowIndex]);
     } finally {
         creatingItemForRow.value = null;
         delete newItemIsRawMaterial.value[rowIndex];
@@ -302,7 +337,15 @@ async function saveRenameVendor(newName) {
 watch(() => props.purchases.data, (rows) => {
     if (!editingPurchase.value) return;
     const fresh = rows.find((row) => row.id === editingPurchase.value.id);
-    if (editingPurchase.value && fresh) editingPurchase.value = fresh;
+    if (!fresh) return;
+
+    // A payment recorded in the panel below moves the due date to the next
+    // installment. A date typed before that stays only when it is later than
+    // the new one: an earlier date was about the installment just paid.
+    const before = editingPurchase.value.due_date ?? null;
+    const now = fresh.due_date ?? null;
+    if (form.due_date === before || (now !== before && !(form.due_date > now))) form.due_date = now;
+    editingPurchase.value = fresh;
 });
 
 function startEdit(purchase) {
@@ -341,6 +384,9 @@ function submit() {
     }
 }
 
+// The box above Save that says why a save was refused.
+const saveProblems = ref(null);
+
 function submitCreate() {
     form.transform((data) => ({
         ...data,
@@ -348,6 +394,7 @@ function submitCreate() {
     })).post(route('app.inventory-purchases.store'), {
         preserveScroll: true,
         onSuccess: () => Object.assign(form, defaultFormState()),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -356,10 +403,16 @@ function doSubmitEdit(id) {
         vendor_id: data.vendor_id,
         date: data.date,
         lines: data.lines.filter((l) => l.item_id && Number(l.qty) !== 0),
-            due_date: data.due_date || null,
+        // Only a date the user changed: a payment recorded on another screen
+        // since the form was opened has already moved the stored one. One that
+        // is now before the record's own date is sent, to be refused.
+        ...(data.due_date === (editingPurchase.value?.due_date ?? null) && !(data.due_date && data.date > data.due_date)
+            ? {}
+            : { due_date: data.due_date || null }),
     })).put(route('app.inventory-purchases.update', id), {
         preserveScroll: true,
         onSuccess: () => cancelEdit(),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -551,6 +604,7 @@ function onConfirmDialogConfirm() {
                                 </label>
                                 <span v-if="lineTaxText(line)" class="line-tax__amounts">{{ lineTaxText(line) }}</span>
                             </div>
+                            <div v-if="isUnusualVat(line.vat_rate)" class="line-warning">{{ t('unusualVatWarning', { rate: Number(line.vat_rate) }) }}</div>
                         </td>
                     </tr>
                     <!-- What this line actually does, in words. -->
@@ -643,7 +697,7 @@ function onConfirmDialogConfirm() {
                 <div class="field">
                     <label for="edit-due-date">{{ t('dueDateLbl') }}</label>
                     <input id="edit-due-date" v-model="form.due_date" type="date" class="inp-date" style="width: 15rem;">
-                    <p class="form-hint">{{ t('dueDateNoneHint') }}</p>
+                    <p v-if="!editingPurchase.has_installments" class="form-hint">{{ t('dueDateNoneHint') }}</p>
                 </div>
             </div>
             <div v-if="form.errors.due_date" class="form-error">{{ form.errors.due_date }}</div>
@@ -666,11 +720,13 @@ function onConfirmDialogConfirm() {
                 @create-channel="createChannel"
             />
 
-            <!-- Any server problem with no message of its own above
+            <!-- What is wrong with a line is said again here: the table can be
+                 far above the button. Then any server problem with no message
+                 of its own above
                  (e.g. instalment count, payment method) — so a refused
                  save is never silent. -->
-            <div v-if="otherErrors.length" class="alert warning" style="margin-top: 12px;">
-                <div v-for="message in otherErrors" :key="message">{{ message }}</div>
+            <div v-if="otherErrors.length || lineErrors.length" ref="saveProblems" class="alert warning save-problems" style="margin-top: 12px;">
+                <div v-for="message in [...lineErrors, ...otherErrors]" :key="message">{{ message }}</div>
             </div>
 
             <div class="submit-row" style="display: flex; gap: 10px;">

@@ -89,8 +89,8 @@ class EquipmentPurchase extends Model
     }
 
     /**
-     * Straight-line monthly depreciation — entirely a backend/
-     * accounting concept, never surfaced in the UI. Rounded to
+     * Straight-line monthly depreciation, the same figure the
+     * equipment form shows under the useful life. Rounded to
      * cents; the depreciation command caps the final month so the
      * asset never depreciates below zero / past its own cost.
      */

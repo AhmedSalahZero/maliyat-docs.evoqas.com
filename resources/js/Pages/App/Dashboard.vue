@@ -62,6 +62,7 @@ const props = defineProps({
     sku_sales_chart:     { type: Array, default: () => [] },
     sku_sales_total:     { type: Number, default: 0 },
     sales_by_channel:    { type: Array, default: () => [] },
+    sales_by_channel_total: { type: Number, default: 0 },
     top_customers:       { type: Array, default: () => [] },
     top_suppliers:       { type: Array, default: () => [] },
 });
@@ -138,9 +139,8 @@ const channelDonutSlices = computed(() =>
     props.sales_by_channel.map((row) => ({ name: channelLabel(row), value: row.value }))
 );
 
-const channelTotal = computed(() =>
-    props.sales_by_channel.reduce((sum, row) => sum + (row.value || 0), 0)
-);
+// Every channel, not only the best ones in the chart (see skuTotal).
+const channelTotal = computed(() => props.sales_by_channel_total || 0);
 
 const channelTotalCompact = computed(() => {
     const formatted = new Intl.NumberFormat(intlLocale.value, {

@@ -5,8 +5,9 @@ namespace App\Services\Reports;
 use App\Models\Account;
 use App\Models\Custody;
 use App\Models\Customer;
-use App\Models\Expense;
 use App\Models\EquipmentPurchase;
+use App\Models\Expense;
+use App\Models\InternalTransfer;
 use App\Models\InventoryPurchase;
 use App\Models\InventoryPurchaseLine;
 use App\Models\InventoryStockLedger;
@@ -16,11 +17,12 @@ use App\Models\JournalLine;
 use App\Models\Owner;
 use App\Models\OwnerTransaction;
 use App\Models\Payment;
+use App\Models\ProductionLaborCloseout;
 use App\Models\ProductionOrder;
 use App\Models\ProductionOrderMaterialLine;
-use App\Models\Sale;
 use App\Models\PurchaseReturn;
 use App\Models\PurchaseReturnLine;
+use App\Models\Sale;
 use App\Models\SaleLine;
 use App\Models\SaleReturn;
 use App\Models\SaleReturnLine;
@@ -96,8 +98,12 @@ class ReportDataService
     }
 
     /**
-     * "All Entries" — every sale, expense, inventory/equipment
-     * purchase in one chronological list.
+     * "All Entries" — everything recorded in the period in one
+     * chronological list: sales, bills and returns, money received and
+     * paid, transfers, custody, owners, production runs and the opening
+     * balance. Money that belongs to a record listed on its own row (a
+     * custody, an owner transaction, the refund of a return) is not
+     * repeated as a payment.
      */
     public function ledger(string $from, string $to): Collection
     {
@@ -153,7 +159,65 @@ class ReportDataService
                 'balance' => 0.0, 'status' => 'returned',
             ]));
 
+        // Rows below only move money or stock: nothing stays owed on them.
+        $push = fn (string $type, $model, $date, ?string $party, $amount) => $rows->push([
+            'type' => $type, 'id' => $model->id, 'date' => $date->toDateString(),
+            'party' => $party, 'amount' => (float) $amount, 'balance' => 0.0, 'status' => null,
+        ]);
+
+        Payment::query()->whereBetween('date', [$from, $to])
+            ->where(fn ($q) => $q->whereNull('payable_type')
+                ->orWhereIn('payable_type', [Sale::class, Expense::class, InventoryPurchase::class, EquipmentPurchase::class]))
+            ->with([
+                'customer:id,name', 'vendor:id,name',
+                'payable' => fn ($morphTo) => $morphTo->morphWith([
+                    Sale::class              => ['customer:id,name'],
+                    Expense::class           => ['vendor:id,name'],
+                    InventoryPurchase::class => ['vendor:id,name'],
+                    EquipmentPurchase::class => ['vendor:id,name'],
+                ]),
+            ])->get()
+            ->each(fn (Payment $p) => $push(match (true) {
+                $p->is_opening_balance && $p->payable_type === null => $p->method === 'cash' ? 'opening_balance_cash' : 'opening_balance_bank',
+                $p->method === \App\Services\CustomerCreditService::METHOD => 'credit_applied',
+                $p->direction === 'in' => 'payment_in',
+                default => 'payment_out',
+            }, $p, $p->date, $this->paymentParty($p), $p->amount));
+
+        InternalTransfer::query()->whereBetween('date', [$from, $to])->get()
+            ->each(fn (InternalTransfer $t) => $push('transfer_'.$t->type, $t, $t->date, null, $t->amount));
+
+        Custody::query()->whereBetween('given_at', [$from, $to])->with('holder:id,name')->get()
+            ->each(fn (Custody $c) => $push('custody_given', $c, $c->given_at, $c->holder?->name, $c->amount));
+
+        Custody::query()->where('settled', true)->whereBetween('settlement_date', [$from, $to])->with('holder:id,name')->get()
+            ->each(fn (Custody $c) => $push('custody_settled', $c, $c->settlement_date, $c->holder?->name, $c->settlement_total));
+
+        OwnerTransaction::query()->whereBetween('date', [$from, $to])->with('owner:id,name')->get()
+            ->each(fn (OwnerTransaction $o) => $push('owner_'.$o->direction, $o, $o->date, $o->owner?->name, $o->amount));
+
+        ProductionOrder::query()->whereBetween('date', [$from, $to])->with('item:id,name')->get()
+            ->each(fn (ProductionOrder $o) => $push('production_order', $o, $o->date, $o->item?->name, $o->total_cost));
+
+        ProductionLaborCloseout::query()->whereBetween('date', [$from, $to])->get()
+            ->each(fn (ProductionLaborCloseout $c) => $push('production_labor_closeout', $c, $c->date, null, $c->amount));
+
         return $rows->sortByDesc('date')->values();
+    }
+
+    /**
+     * Who a payment came from or went to. A payment made against a sale
+     * or a bill has no customer or supplier of its own, so the record it
+     * belongs to is asked.
+     */
+    private function paymentParty(Payment $payment): ?string
+    {
+        return $payment->customer?->name
+            ?? $payment->vendor?->name
+            ?? $payment->payable?->customer?->name
+            ?? $payment->payable?->vendor?->name
+            ?? $payment->payable?->owner?->name
+            ?? $payment->payable?->holder?->name;
     }
 
     /**
@@ -202,8 +266,8 @@ class ReportDataService
             ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
             ->whereBetween('journal_entries.date', [$from, $to])
             ->whereIn('accounts.type', ['income', 'expense'])
-            ->groupBy('accounts.id', 'accounts.code', 'accounts.name', 'accounts.type')
-            ->selectRaw('accounts.id, accounts.code, accounts.name, accounts.type,
+            ->groupBy('accounts.id', 'accounts.code', 'accounts.name', 'accounts.name_ar', 'accounts.type')
+            ->selectRaw('accounts.id, accounts.code, accounts.name, accounts.name_ar, accounts.type,
                 SUM(journal_lines.debit) as total_debit, SUM(journal_lines.credit) as total_credit')
             ->get();
 
@@ -240,6 +304,7 @@ class ReportDataService
 
             $expensesByCategory->push((object) [
                 'category' => $row->name,
+                'category_ar' => $row->name_ar,
                 'total'    => round($net, 2),
             ]);
         }
@@ -323,6 +388,7 @@ class ReportDataService
 
         $expensesByCategory = $expensesByCategory->map(fn ($row) => (object) [
             'category' => $row->category,
+            'category_ar' => $row->category_ar,
             'total'    => $row->total,
             'percent_of_revenue' => $percentOf((float) $row->total),
         ]);
@@ -1276,6 +1342,7 @@ class ReportDataService
                     OwnerTransaction::class  => ['owner:id,name'],
                     SaleReturn::class        => ['customer:id,name'],
                     PurchaseReturn::class    => ['vendor:id,name'],
+                    Custody::class           => ['holder:id,name'],
                 ]),
             ])
             ->orderByDesc('date')
@@ -1286,13 +1353,11 @@ class ReportDataService
                 'amount'    => (float) $p->amount,
                 'method'    => $p->method,
                 'direction' => $p->direction,
-                'party'     => $p->customer?->name
-                    ?? $p->vendor?->name
-                    ?? $p->payable?->customer?->name
-                    ?? $p->payable?->vendor?->name
-                    ?? $p->payable?->owner?->name
-                    ?? '—',
+                'party'     => $this->paymentParty($p) ?? '—',
             ]);
+
+        $currentCash = round($beginningCash + $cashIn - $cashOut, 2);
+        $byAccount   = $this->cashByAccount($from, $to);
 
         return [
             'from' => $from, 'to' => $to,
@@ -1302,10 +1367,71 @@ class ReportDataService
             'cash_in'   => $cashIn,
             'cash_out'  => $cashOut,
             'net_flow'  => round($cashIn - $cashOut, 2),
-            'current_cash' => round($beginningCash + $cashIn - $cashOut, 2),
+            'current_cash' => $currentCash,
             'by_method' => $byMethod,
+            'by_account' => $byAccount,
+            // The accounts come from the ledger and the figures above from
+            // the payments. They agree unless a payment has no entry in
+            // the ledger, and then the report says by how much.
+            'account_difference' => round($currentCash - array_sum(array_column($byAccount, 'closing')), 2),
             'movements' => $movements,
         ];
+    }
+
+    /**
+     * The safe, the bank and the electronic wallet one by one, read from
+     * the ledger: what each held on the From date, what came in and went
+     * out, what was moved between them, and what each holds on the To
+     * date. A corrected entry and its reversal are both left out, so a
+     * payment that was edited counts once.
+     *
+     * An opening balance dated inside the period is opening money here
+     * too, the same as Beginning Cash in cashFlow().
+     *
+     * @return list<array{account: string, opening: float, in: float, out: float, transfers: float, closing: float}>
+     */
+    private function cashByAccount(string $from, string $to): array
+    {
+        $opening  = '(journal_entries.date < ? OR COALESCE(payments.is_opening_balance, 0) = 1)';
+        $transfer = 'journal_entries.source_type = ?';
+        $sum      = fn (string $when, string $what) => "COALESCE(SUM(CASE WHEN {$when} THEN {$what} ELSE 0 END), 0)";
+
+        $rows = JournalLine::query()
+            ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
+            ->join('accounts', 'accounts.id', '=', 'journal_lines.account_id')
+            ->leftJoin('payments', fn ($join) => $join
+                ->on('payments.id', '=', 'journal_entries.source_id')
+                ->where('journal_entries.source_type', Payment::class))
+            ->whereIn('accounts.code', [Account::CASH, Account::BANK, Account::WALLET])
+            ->where('journal_entries.date', '<=', $to)
+            ->whereNull('journal_entries.reverses_id')
+            ->whereNotExists(fn ($q) => $q->from('journal_entries as reversals')
+                ->whereColumn('reversals.reverses_id', 'journal_entries.id'))
+            ->groupBy('accounts.code')
+            ->selectRaw('accounts.code,'
+                .$sum($opening, 'journal_lines.debit - journal_lines.credit').' AS opening,'
+                .$sum("NOT {$opening} AND {$transfer}", 'journal_lines.debit - journal_lines.credit').' AS transfers,'
+                .$sum("NOT {$opening} AND NOT {$transfer}", 'journal_lines.debit').' AS money_in,'
+                .$sum("NOT {$opening} AND NOT {$transfer}", 'journal_lines.credit').' AS money_out',
+                [$from, $from, InternalTransfer::class, $from, InternalTransfer::class, $from, InternalTransfer::class])
+            ->get()
+            ->keyBy('code');
+
+        return collect(['cash' => Account::CASH, 'bank' => Account::BANK, 'wallet' => Account::WALLET])
+            ->map(function (string $code, string $account) use ($rows) {
+                $row       = $rows->get($code);
+                $opening   = round((float) $row?->opening, 2);
+                $in        = round((float) $row?->money_in, 2);
+                $out       = round((float) $row?->money_out, 2);
+                $transfers = round((float) $row?->transfers, 2);
+
+                return [
+                    'account' => $account, 'opening' => $opening, 'in' => $in, 'out' => $out,
+                    'transfers' => $transfers, 'closing' => round($opening + $in - $out + $transfers, 2),
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     /**

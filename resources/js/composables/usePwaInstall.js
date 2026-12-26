@@ -6,6 +6,7 @@ const showIosBanner  = ref(false)
 // True once Maliyat runs as an installed app (home-screen icon) —
 // the Settings "Install app" item hides itself then.
 const isInstalled    = ref(false)
+const snoozed        = ref(false)
 
 // Short pause before the install banner appears, so it doesn't pop
 // up mid-render. Was 4000 ms; customer feedback (Sep 2026) said the
@@ -14,16 +15,15 @@ const isInstalled    = ref(false)
 // (beforeinstallprompt), which the app does not control — the
 // Settings → "Install app" item covers that case.
 const DELAY_MS            = 1000
-const DISMISS_SNOOZE_MS   = 10000
+const DISMISS_SNOOZE_MS   = 30 * 24 * 60 * 60 * 1000
 const STORAGE_INSTALLED   = 'mm_pwa_installed'
-const STORAGE_DISMISSED   = 'mm_pwa_dismissed'
-const STORAGE_IOS_DISMISS = 'mm_pwa_ios_dismissed'
+// When the user last closed the offer. It stays closed for 30 days,
+// whatever the device (it used to come back after 10 seconds).
+const STORAGE_DISMISSED_AT = 'mm_pwa_dismissed_at'
 
 let timer            = null
-let snoozeTimer      = null
 let timerElapsed     = false
 let listenerAttached = false
-let snoozeUntil      = 0
 let currentLoginCount = 0
 
 // A guest has 0. Anyone who has signed in at least once may be asked.
@@ -63,8 +63,16 @@ export function isAndroidDevice() {
     return /Android/.test(navigator.userAgent)
 }
 
-function isSnoozed() {
-    return Date.now() < snoozeUntil
+function syncSnooze() {
+    const dismissedAt = Number(localStorage.getItem(STORAGE_DISMISSED_AT)) || 0
+    snoozed.value = Date.now() - dismissedAt < DISMISS_SNOOZE_MS
+}
+
+function snooze() {
+    localStorage.setItem(STORAGE_DISMISSED_AT, String(Date.now()))
+    snoozed.value = true
+    showBanner.value = false
+    showIosBanner.value = false
 }
 
 function isStandaloneDisplay() {
@@ -94,22 +102,18 @@ export function syncPwaInstallState() {
 
     if (localStorage.getItem(STORAGE_INSTALLED)) {
         localStorage.removeItem(STORAGE_INSTALLED)
-        localStorage.removeItem(STORAGE_DISMISSED)
-        localStorage.removeItem(STORAGE_IOS_DISMISS)
+        localStorage.removeItem(STORAGE_DISMISSED_AT)
         timerElapsed = false
     }
 
-    if (localStorage.getItem(STORAGE_DISMISSED) && !localStorage.getItem(STORAGE_INSTALLED)) {
-        localStorage.removeItem(STORAGE_DISMISSED)
-        timerElapsed = false
-    }
+    syncSnooze()
 }
 
 function canOfferInstall() {
     if (typeof window === 'undefined') return false
     syncPwaInstallState()
     if (isStandaloneDisplay()) return false
-    if (isSnoozed()) return false
+    if (snoozed.value) return false
 
     // Only offer the install to someone who has actually signed in.
     //
@@ -153,8 +157,7 @@ function tryShowBanner() {
 
     // iOS — manual install guide (no beforeinstallprompt)
     if (isIosDevice() && timerElapsed) {
-        const dismissed = localStorage.getItem(STORAGE_IOS_DISMISS)
-        showIosBanner.value = !dismissed
+        showIosBanner.value = true
         return
     }
 
@@ -256,6 +259,7 @@ export function usePwaInstall() {
         showIosBanner: readonly(showIosBanner),
         canInstall:    readonly(deferredPrompt),
         isInstalled:   readonly(isInstalled),
+        isSnoozed:     readonly(snoozed),
         isSamsung:     isSamsungBrowser(),
         isIos:         isIosDevice(),
         isAndroid:     isAndroidDevice(),
@@ -273,25 +277,14 @@ export function usePwaInstall() {
             if (choice?.outcome === 'accepted') {
                 localStorage.setItem(STORAGE_INSTALLED, '1')
                 isInstalled.value = true
+            } else {
+                // Cancelled in the browser's own window: the same as Later.
+                snooze()
             }
 
             return choice
         },
 
-        dismiss() {
-            showBanner.value = false
-            snoozeUntil = Date.now() + DISMISS_SNOOZE_MS
-
-            if (snoozeTimer) clearTimeout(snoozeTimer)
-            snoozeTimer = setTimeout(() => {
-                snoozeTimer = null
-                tryShowBanner()
-            }, DISMISS_SNOOZE_MS)
-        },
-
-        dismissIos() {
-            showIosBanner.value = false
-            localStorage.setItem(STORAGE_IOS_DISMISS, '1')
-        },
+        dismiss: snooze,
     }
 }

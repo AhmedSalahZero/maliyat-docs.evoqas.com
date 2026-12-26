@@ -12,6 +12,7 @@ use App\Services\Reports\ReportDataService;
 use App\Support\FinancialRules;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -84,7 +85,7 @@ class DashboardController extends Controller
 
             // ── What is selling, and to whom ─────────────────────
             ...$this->skuSales($companyId, $from, $to),
-            'sales_by_channel' => $this->salesByChannel($companyId, $from, $to),
+            ...$this->salesByChannel($companyId, $from, $to),
             'top_customers' => $this->topCustomers($companyId, $from, $to),
             'top_suppliers' => $this->topSuppliers($companyId, $from, $to),
         ]);
@@ -407,10 +408,15 @@ class DashboardController extends Controller
      * chart. They're grouped under "Direct Sales" — SalesChannel's
      * own default — since that's what they would have been filed
      * under had the feature existed when they were made.
+     *
+     * With more than TOP_LIMIT channels the smallest share one "Other"
+     * row, so the percentages cover them all. A channel with more
+     * returned than sold is left out, so `sales_by_channel_total` is
+     * worked out from every channel to match the Sales card.
      */
     private function salesByChannel(int $companyId, string $from, string $to): array
     {
-        return DB::table('sales')
+        $rows = DB::table('sales')
             ->leftJoin('sales_channels', 'sales_channels.id', '=', 'sales.sales_channel_id')
             ->where('sales.company_id', $companyId)
             ->where('sales.is_opening_balance', false)
@@ -423,17 +429,48 @@ class DashboardController extends Controller
                 DB::raw('COALESCE(SUM(sales.subtotal), 0) AS value'),
                 DB::raw('COUNT(*) AS transactions'),
             ])
-            ->orderByDesc('value')
-            ->limit(self::TOP_LIMIT)
+            ->get();
+
+        // Goods returned in the period come off the channel they were
+        // sold through, dated by the return, like skuSales().
+        $returned = DB::table('sale_returns')
+            ->join('sales', 'sales.id', '=', 'sale_returns.sale_id')
+            ->leftJoin('sales_channels', 'sales_channels.id', '=', 'sales.sales_channel_id')
+            ->where('sale_returns.company_id', $companyId)
+            ->whereBetween('sale_returns.date', [$from, $to])
+            ->groupBy('sales_channels.id')
+            ->select(['sales_channels.id', DB::raw('SUM(sale_returns.subtotal) AS value')])
             ->get()
-            ->map(fn ($row) => [
-                'id'           => $row->id !== null ? (int) $row->id : null,
-                'name'         => $row->name,
-                'name_ar'      => $row->name_ar,
-                'value'        => round((float) $row->value, 2),
-                'transactions' => (int) $row->transactions,
-            ])
-            ->all();
+            ->keyBy(fn ($row) => (int) $row->id);
+
+        // Before topAfterReturns(), which lowers the rows themselves.
+        $total = round((float) $rows->sum('value') - (float) $returned->sum('value'), 2);
+
+        $channels = $this->topAfterReturns($rows, $returned, null);
+
+        if ($channels->count() > self::TOP_LIMIT) {
+            $rest = $channels->splice(self::TOP_LIMIT - 1);
+            $channels->push((object) [
+                'id'           => null,
+                'name'         => 'Other',
+                'name_ar'      => 'أخرى',
+                'value'        => $rest->sum('value'),
+                'transactions' => $rest->sum('transactions'),
+            ]);
+        }
+
+        return [
+            'sales_by_channel_total' => $total,
+            'sales_by_channel'       => $channels
+                ->map(fn ($row) => [
+                    'id'           => $row->id !== null ? (int) $row->id : null,
+                    'name'         => $row->name,
+                    'name_ar'      => $row->name_ar,
+                    'value'        => round((float) $row->value, 2),
+                    'transactions' => (int) $row->transactions,
+                ])
+                ->all(),
+        ];
     }
 
     /**
@@ -458,7 +495,7 @@ class DashboardController extends Controller
               AND s2.is_opening_balance = 0
         ), 0)";
 
-        return DB::table('sales')
+        $rows = DB::table('sales')
             ->join('customers', 'customers.id', '=', 'sales.customer_id')
             ->where('sales.company_id', $companyId)
             ->whereBetween('sales.date', [$from, $to])
@@ -474,9 +511,11 @@ class DashboardController extends Controller
                 DB::raw("{$volume} AS volume"),
             ])
             ->addBinding([$from, $to], 'select')
-            ->orderByDesc('value')
-            ->limit(self::TOP_LIMIT)
-            ->get()
+            ->get();
+
+        $returned = $this->returnedByParty('sale_returns', 'sale_return_lines', 'sale_return_id', 'customer_id', $companyId, $from, $to);
+
+        return $this->topAfterReturns($rows, $returned)
             ->map(fn ($row) => [
                 'id'           => (int) $row->id,
                 'name'         => $row->name,
@@ -490,7 +529,8 @@ class DashboardController extends Controller
     /**
      * Who we buy the most from, across all three purchase tables.
      *
-     * Volume comes from stock purchases only — an expense or a piece
+     * Volume is in pieces (base units), like the customers' list, and
+     * comes from stock purchases only — an expense or a piece
      * of equipment has no comparable unit count, so counting them
      * would produce a number that means nothing.
      */
@@ -517,7 +557,7 @@ class DashboardController extends Controller
                                 'vendor_id',
                                 'amount',
                                 DB::raw('COALESCE((
-                                    SELECT SUM(l.qty) FROM inventory_purchase_lines l
+                                    SELECT SUM(l.qty * l.qty_per_uom) FROM inventory_purchase_lines l
                                     WHERE l.inventory_purchase_id = inventory_purchases.id
                                 ), 0) AS volume'),
                             ])
@@ -552,16 +592,61 @@ class DashboardController extends Controller
                 DB::raw('COALESCE(SUM(purchases.amount), 0) AS value'),
                 DB::raw('COUNT(*) AS transactions'),
             ])
-            ->orderByDesc('value')
-            ->limit(self::TOP_LIMIT)
             ->get();
 
-        return $spend->map(fn ($row) => [
+        $returned = $this->returnedByParty('purchase_returns', 'purchase_return_lines', 'purchase_return_id', 'vendor_id', $companyId, $from, $to);
+
+        return $this->topAfterReturns($spend, $returned)->map(fn ($row) => [
             'id'           => (int) $row->id,
             'name'         => $row->name,
             'volume'       => round((float) $row->volume, 2),
             'value'        => round((float) $row->value, 2),
             'transactions' => (int) $row->transactions,
         ])->all();
+    }
+
+    /**
+     * Goods returned in the period per customer or supplier, dated by
+     * the return: what they were worth on the invoice, and how many
+     * pieces came back.
+     */
+    private function returnedByParty(string $table, string $lines, string $lineKey, string $party, int $companyId, string $from, string $to): Collection
+    {
+        return DB::table($table)
+            ->where("{$table}.company_id", $companyId)
+            ->whereNotNull("{$table}.{$party}")
+            ->whereBetween("{$table}.date", [$from, $to])
+            ->groupBy("{$table}.{$party}")
+            ->select([
+                "{$table}.{$party} AS id",
+                DB::raw("SUM({$table}.amount) AS value"),
+                DB::raw("SUM((SELECT COALESCE(SUM(l.qty * l.qty_per_uom), 0) FROM {$lines} l WHERE l.{$lineKey} = {$table}.id)) AS volume"),
+            ])
+            ->get()
+            ->keyBy('id');
+    }
+
+    /**
+     * The biggest rows once what came back is taken off. Ordered and cut
+     * after that, so a customer who returned most of a large order does
+     * not stay at the top. A row its returns cancel out is left out.
+     */
+    private function topAfterReturns(Collection $rows, Collection $returned, ?int $limit = self::TOP_LIMIT): Collection
+    {
+        return $rows
+            ->map(function ($row) use ($returned) {
+                $back = $returned->get((int) $row->id);
+                $row->value = (float) $row->value - (float) ($back->value ?? 0);
+
+                if (isset($row->volume)) {
+                    $row->volume = (float) $row->volume - (float) ($back->volume ?? 0);
+                }
+
+                return $row;
+            })
+            ->filter(fn ($row) => $row->value > FinancialRules::AMOUNT_TOLERANCE)
+            ->sortByDesc('value')
+            ->when($limit !== null, fn (Collection $kept) => $kept->take($limit))
+            ->values();
     }
 }

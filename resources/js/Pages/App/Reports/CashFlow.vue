@@ -8,6 +8,8 @@
 //  ReportDataService::cashFlow() returns `by_method` as flat
 //  (method, direction, total) rows straight from the SQL group-by —
 //  this page pivots that into one row per method for display.
+//  `by_account` is what the safe, the bank and the wallet each held
+//  and hold, with the money moved between them.
 // ══════════════════════════════════════════════════════════════════
 
 import { ref, computed } from 'vue';
@@ -26,6 +28,8 @@ const props = defineProps({
     net_flow: { type: Number, default: 0 },
     current_cash: { type: Number, default: 0 },
     by_method: { type: Array, default: () => [] },
+    by_account: { type: Array, default: () => [] },
+    account_difference: { type: Number, default: 0 },
     movements: { type: Array, default: () => [] },
 });
 
@@ -99,6 +103,37 @@ const pdfHref = computed(() => route('app.reports.cash-flow.export', { format: '
                 <div class="pl-value net" :style="{ color: props.current_cash >= 0 ? 'var(--color-success-dark)' : 'var(--color-danger-dark)' }">
                     {{ currency }} {{ money(props.current_cash) }}
                 </div>
+            </div>
+        </div>
+
+        <div class="card card--primary cash-accounts">
+            <h2>{{ t('byAccountLbl') }}</h2>
+            <div class="report-table-wrap">
+                <table class="report-table report-table--stack">
+                    <thead>
+                        <tr>
+                            <th>{{ t('accountPlaceLbl') }}</th>
+                            <th class="num">{{ t('accountOpeningLbl') }}</th>
+                            <th class="num">{{ t('cashInLbl') }}</th>
+                            <th class="num">{{ t('cashOutLbl') }}</th>
+                            <th class="num">{{ t('accountTransfersLbl') }}</th>
+                            <th class="num">{{ t('accountClosingLbl') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="row in props.by_account" :key="row.account">
+                            <td :data-label="t('accountPlaceLbl')" class="stack-primary">{{ t(row.account === 'bank' ? 'accountPlaceBank' : `transfer_place_${row.account}`) }}</td>
+                            <td class="num" :data-label="t('accountOpeningLbl')">{{ currency }} {{ money(row.opening) }}</td>
+                            <td class="num" :data-label="t('cashInLbl')">{{ currency }} {{ money(row.in) }}</td>
+                            <td class="num" :data-label="t('cashOutLbl')">{{ currency }} {{ money(row.out) }}</td>
+                            <td class="num" :data-label="t('accountTransfersLbl')">{{ currency }} {{ money(row.transfers) }}</td>
+                            <td class="num" :data-label="t('accountClosingLbl')"><strong>{{ currency }} {{ money(row.closing) }}</strong></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div v-if="Math.abs(props.account_difference) > 0.004" class="form-hint cash-accounts__difference">
+                {{ t('accountDifferenceText', { amount: `${currency} ${money(props.account_difference)}` }) }}
             </div>
         </div>
 

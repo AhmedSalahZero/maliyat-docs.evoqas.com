@@ -24,5 +24,11 @@ export function useAppTranslations() {
         return value;
     }
 
-    return { t, locale };
+    // The name of a record that is saved in both languages (a category):
+    // the Arabic one in Arabic when there is one.
+    function localName(name, nameAr) {
+        return locale.value === 'ar' && nameAr ? nameAr : name;
+    }
+
+    return { t, locale, localName };
 }

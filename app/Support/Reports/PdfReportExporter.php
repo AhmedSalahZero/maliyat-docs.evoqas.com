@@ -32,6 +32,14 @@ use Symfony\Component\HttpFoundation\Response;
 // ══════════════════════════════════════════════════════════════════
 class PdfReportExporter
 {
+    /** Characters of HTML given to mPDF at a time. */
+    private const CHUNK = 200000;
+
+    /** mPDF holds a whole table in memory: about 300 MB for 3,000 rows. */
+    private const MEMORY = '512M';
+
+    private const SECONDS = 120;
+
     public static function stream(array $doc, string $filename): Response
     {
         $html = View::make('reports.pdf', ['doc' => $doc])->render();
@@ -53,6 +61,8 @@ class PdfReportExporter
      */
     public static function renderWithMpdf(string $html, bool $rtl): string
     {
+        self::raiseLimits();
+
         $tempDir = storage_path('framework/cache/mpdf');
 
         if (! is_dir($tempDir)) {
@@ -79,9 +89,58 @@ class PdfReportExporter
         $mpdf->SetDirectionality($rtl ? 'rtl' : 'ltr');
         // Report files never load anything from the internet.
         $mpdf->showImageErrors = false;
-        $mpdf->WriteHTML($html);
+
+        $chunks = self::chunks($html);
+        $last   = count($chunks) - 1;
+
+        foreach ($chunks as $i => $chunk) {
+            $mpdf->WriteHTML(
+                $chunk,
+                $i === 0 ? \Mpdf\HTMLParserMode::DEFAULT_MODE : \Mpdf\HTMLParserMode::HTML_BODY,
+                $i === 0,
+                $i === $last,
+            );
+        }
 
         return $mpdf->Output('', \Mpdf\Output\Destination::STRING_RETURN);
+    }
+
+    /** For this request only, and never below what the server already gives. */
+    private static function raiseLimits(): void
+    {
+        $memory = ini_parse_quantity((string) ini_get('memory_limit'));
+
+        if ($memory > 0 && $memory < ini_parse_quantity(self::MEMORY)) {
+            ini_set('memory_limit', self::MEMORY);
+        }
+
+        $seconds = (int) ini_get('max_execution_time');
+
+        if ($seconds > 0 && $seconds < self::SECONDS) {
+            set_time_limit(self::SECONDS);
+        }
+    }
+
+    /**
+     * mPDF refuses a piece of HTML longer than pcre.backtrack_limit, which
+     * a report with a few thousand rows passes. It is cut after a table row.
+     *
+     * @return list<string>
+     */
+    private static function chunks(string $html): array
+    {
+        $size   = min(self::CHUNK, intdiv((int) ini_get('pcre.backtrack_limit'), 2));
+        $chunks = [''];
+
+        foreach (preg_split('#(?<=</tr>)#', $html) as $piece) {
+            if ($chunks[array_key_last($chunks)] !== '' && strlen($chunks[array_key_last($chunks)]) + strlen($piece) > $size) {
+                $chunks[] = '';
+            }
+
+            $chunks[array_key_last($chunks)] .= $piece;
+        }
+
+        return $chunks;
     }
 
     /**

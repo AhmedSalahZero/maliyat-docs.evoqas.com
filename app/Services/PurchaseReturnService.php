@@ -209,13 +209,6 @@ class PurchaseReturnService
                 throw ValidationException::withMessages(['refund_method' => __('errors.return_refund_method_needed', ['amount' => number_format($refund, 2)])]);
             }
 
-            // Money going back by bank / Visa / InstaPay / wallet must say
-            // WHICH bank or operator, or the refund cannot be traced in
-            // the books. Cash and "kept as credit" need no channel.
-            if ($refund > 0 && ! in_array($method, ['cash', PurchaseReturn::CREDIT], true) && empty($data['payment_channel_id'])) {
-                throw ValidationException::withMessages(['payment_channel_id' => __('errors.return_refund_channel_needed', ['amount' => number_format($refund, 2)])]);
-            }
-
             $return = PurchaseReturn::create([
                 'company_id'            => $purchase->company_id,
                 'inventory_purchase_id' => $purchase->id,

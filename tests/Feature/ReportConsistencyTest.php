@@ -240,11 +240,12 @@ class ReportConsistencyTest extends TestCase
 
         // Closing = opening + the period's movement, for every
         // account. Nothing existed before March, so opening is flat
-        // and closing is the whole month.
+        // and closing is the whole month, the van's first month of
+        // depreciation (5,000 / 120 = 41.67) included.
         $this->assertEquals(0.00, $trialBalance['total_opening_debit']);
         $this->assertEquals(0.00, $trialBalance['total_opening_credit']);
-        $this->assertEquals(7250.00, $trialBalance['total_closing_debit']);
-        $this->assertEquals(7250.00, $trialBalance['total_closing_credit']);
+        $this->assertEquals(7291.67, $trialBalance['total_closing_debit']);
+        $this->assertEquals(7291.67, $trialBalance['total_closing_credit']);
     }
 
     // ── Each identity, with the figure worked out by hand ────────
@@ -383,14 +384,14 @@ class ReportConsistencyTest extends TestCase
         $headline  = $profitAndLoss['operating_expenses'];
         $breakdown = round(collect($profitAndLoss['expenses_by_category'])->sum('total'), 2);
 
-        $this->assertEquals(650.00, $headline, 'rent 400 + float spend 250 — no stock, no van');
+        $this->assertEquals(691.67, $headline, 'rent 400 + float spend 250 + a month of the van 41.67, no stock');
         $this->assertEquals($headline, $breakdown, 'One report cannot hold two different totals');
 
         // And the statement itself adds up, top to bottom.
         $this->assertEquals(1250.00, $profitAndLoss['revenue']);
         $this->assertEquals(500.00, $profitAndLoss['cost_of_goods_sold'], '50 widgets at 10');
         $this->assertEquals(750.00, $profitAndLoss['gross_profit'], '1,250 - 500');
-        $this->assertEquals(100.00, $profitAndLoss['net_profit'], '750 - 650');
+        $this->assertEquals(58.33, $profitAndLoss['net_profit'], '750 - 691.67');
     }
 
     /**
@@ -454,11 +455,12 @@ class ReportConsistencyTest extends TestCase
         $this->assertEquals(-1350.00, $this->ledger(Account::SALES_REVENUE), '750 + 600');
 
         // And the correction stayed inside March rather than leaking
-        // into the month it was made in.
+        // into the month it was made in. April holds only the van's own
+        // depreciation for that month.
         $march = $this->reports()->trialBalance('2026-03-01', '2026-03-31');
         $april = $this->reports()->trialBalance('2026-03-01', '2026-04-30');
         $this->assertEquals(
-            $march['total_closing_debit'],
+            round($march['total_closing_debit'] + 41.67, 2),
             $april['total_closing_debit'],
             'Something landed outside March'
         );

@@ -4,7 +4,7 @@
 // ══════════════════════════════════════════════════════════════════
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { openPage, state, signedIn } from './_pageHelpers.js'
+import { openPage, state, signedIn, setPage } from './_pageHelpers.js'
 import { useAuthStore } from '@/stores/useAuthStore.js'
 
 vi.mock('@inertiajs/vue3', async () => (await import('./_pageHelpers.js')).inertiaMock)
@@ -116,7 +116,7 @@ describe('PwaInstallBanner', () => {
     const setAgent = (ua) => Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua })
     const open = () => openPage(PwaInstallBanner, {})
 
-    beforeEach(() => { setAgent('Mozilla/5.0 (Linux; Android 14) Chrome/120'); vi.stubGlobal('matchMedia', () => ({ matches: false })); delete window.__maliyat_pwa_prompt })
+    beforeEach(() => { setAgent('Mozilla/5.0 (Linux; Android 14) Chrome/120'); vi.stubGlobal('matchMedia', () => ({ matches: false })); delete window.__maliyat_pwa_prompt; localStorage.clear(); setPage({ __component: 'App/Dashboard' }) })
 
     test('nothing shows by default', () => {
         expect(open().find('.pwa-banner').exists()).toBe(false)

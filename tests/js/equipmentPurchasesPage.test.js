@@ -159,7 +159,7 @@ describe('correcting and deleting', () => {
         await saveButton(w).trigger('click')
         expect(saved[0].method).toBe('put')
         expect(saved[0].url).toBe('/app.equipment-purchases.update/4')
-        expect(Object.keys(saved[0].data).sort()).toEqual(['category_id', 'date', 'due_date', 'name', 'qty', 'unit_price', 'vendor_id'])
+        expect(Object.keys(saved[0].data).sort()).toEqual(['category_id', 'date', 'name', 'qty', 'unit_price', 'useful_life_years', 'vendor_id'])
         expect(saved[0].data.unit_price).toBe(550)
     })
 

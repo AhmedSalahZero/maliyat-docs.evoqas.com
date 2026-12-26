@@ -294,6 +294,9 @@ describe('"install the app" offer (usePwaInstall)', () => {
         await vi.advanceTimersByTimeAsync(1100)
         await m.usePwaInstall().install()
         expect(localStorage.getItem('mm_pwa_installed')).toBeNull()
+        // Cancelled there is the same as Later: not again for 30 days.
+        window.dispatchEvent(promptEvent())
+        expect(m.usePwaInstall().showBanner.value).toBe(false)
     })
 
     test('install with no prompt available does nothing', async () => {
@@ -301,7 +304,7 @@ describe('"install the app" offer (usePwaInstall)', () => {
         expect(await m.usePwaInstall().install()).toBeNull()
     })
 
-    test('Later hides the banner and brings it back after a short pause', async () => {
+    test('Later hides the banner for 30 days', async () => {
         vi.useFakeTimers()
         const m = await load()
         m.setPwaLoginContext(1); m.initPwaInstallListener()
@@ -309,7 +312,12 @@ describe('"install the app" offer (usePwaInstall)', () => {
         await vi.advanceTimersByTimeAsync(1100)
         m.usePwaInstall().dismiss()
         expect(m.usePwaInstall().showBanner.value).toBe(false)
-        await vi.advanceTimersByTimeAsync(10100)
+        const day = 24 * 60 * 60 * 1000
+        await vi.advanceTimersByTimeAsync(29 * day)
+        window.dispatchEvent(new Event('pageshow'))
+        expect(m.usePwaInstall().showBanner.value).toBe(false)
+        await vi.advanceTimersByTimeAsync(day)
+        window.dispatchEvent(new Event('pageshow'))
         expect(m.usePwaInstall().showBanner.value).toBe(true)
     })
 
@@ -325,11 +333,11 @@ describe('"install the app" offer (usePwaInstall)', () => {
     })
 
     test('if the app was installed and then removed, the offer comes back', async () => {
-        localStorage.setItem('mm_pwa_installed', '1'); localStorage.setItem('mm_pwa_dismissed', '1')
+        localStorage.setItem('mm_pwa_installed', '1'); localStorage.setItem('mm_pwa_dismissed_at', String(Date.now()))
         const m = await load()
         m.syncPwaInstallState()
         expect(localStorage.getItem('mm_pwa_installed')).toBeNull()
-        expect(localStorage.getItem('mm_pwa_dismissed')).toBeNull()
+        expect(localStorage.getItem('mm_pwa_dismissed_at')).toBeNull()
     })
 
     test('iPhone gets the "Add to Home Screen" guide, and dismissing it is remembered', async () => {
@@ -340,9 +348,9 @@ describe('"install the app" offer (usePwaInstall)', () => {
         await vi.advanceTimersByTimeAsync(1100)
         expect(m.usePwaInstall().showIosBanner.value).toBe(true)
         expect(m.usePwaInstall().showBanner.value).toBe(false)
-        m.usePwaInstall().dismissIos()
+        m.usePwaInstall().dismiss()
         expect(m.usePwaInstall().showIosBanner.value).toBe(false)
-        expect(localStorage.getItem('mm_pwa_ios_dismissed')).toBe('1')
+        expect(Number(localStorage.getItem('mm_pwa_dismissed_at'))).toBe(Date.now())
     })
 
     test('the app is installed through the browser event "appinstalled"', async () => {

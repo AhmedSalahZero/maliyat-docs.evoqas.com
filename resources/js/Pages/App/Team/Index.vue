@@ -129,7 +129,7 @@ function formatLastLogin(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return t('team_never_logged_in');
 
-    return new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-EG' : 'en-GB', {
+    return new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {
         day: '2-digit', month: 'short', year: 'numeric',
     }).format(date);
 }

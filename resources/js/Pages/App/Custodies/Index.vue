@@ -40,7 +40,7 @@ const props = defineProps({
 });
 
 const page = usePage();
-const { t, locale } = useAppTranslations();
+const { t, locale, localName } = useAppTranslations();
 
 // The form card, so pressing Edit can bring the FORM into view
 // rather than the top of the document — see useScrollToForm.
@@ -329,7 +329,7 @@ function onConfirmDialogConfirm() {
 
                 <!-- Already settled — summary -->
                 <div v-if="custody.settled" class="meta" style="margin-top: 6px;">
-                    {{ t('spentOnLbl') }}: {{ custody.settlement_lines.map(l => l.description || l.category).join(', ') }}
+                    {{ t('spentOnLbl') }}: {{ custody.settlement_lines.map(l => l.description || localName(l.category, l.category_ar)).join(', ') }}
                     — {{ t('totalSpentLbl') }}: {{ currency }} {{ money(custody.settlement_total) }}
                 </div>
 

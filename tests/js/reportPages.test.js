@@ -269,7 +269,7 @@ describe('Inventory statement', () => {
         expect(state(w).qty(1234.567)).toBe('1,234.57')
         useAuthStore().locale = 'ar'
         await w.vm.$nextTick()
-        expect(state(w).qty(12)).toMatch(/[٠-٩]/)
+        expect(state(w).qty(1234.567)).toBe('1,234.57')
     })
 
     test('range applies and clears', () => {

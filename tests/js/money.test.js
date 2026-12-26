@@ -2,7 +2,7 @@
 //  money.test.js — composables/useMoneyFormat.js
 //
 //  Every amount on every screen goes through this one formatter.
-//  Two decimals, the company's own currency, Arabic digits in Arabic.
+//  Two decimals, the company's own currency, the digits 1 2 3 in both languages.
 // ══════════════════════════════════════════════════════════════════
 import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { setPage, signedIn, freshPinia } from './_pageHelpers.js'
@@ -56,18 +56,18 @@ describe('money() in English', () => {
 })
 
 describe('money() in Arabic', () => {
-    test('uses Arabic-Indic digits', () => {
+    test('uses the digits 1 2 3', () => {
         useAuthStore().setLocaleLocal('ar')
         const { money } = useMoneyFormat()
-        expect(money(1234.5)).toMatch(ARABIC_DIGITS)
-        expect(money(1234.5)).not.toMatch(/[0-9]/)
+        expect(money(1234.5)).toBe('1,234.50')
+        expect(money(1234.5)).not.toMatch(ARABIC_DIGITS)
     })
 
-    test('follows the language the moment it changes', () => {
+    test('stays the same when the language changes', () => {
         const { money } = useMoneyFormat()
         expect(money(10)).toBe('10.00')
         useAuthStore().setLocaleLocal('ar')
-        expect(money(10)).toMatch(ARABIC_DIGITS)
+        expect(money(10)).toBe('10.00')
     })
 })
 

@@ -3,8 +3,8 @@
 //  Maliyat Docs — Reports/Ledger.vue
 //  Location: resources/js/Pages/App/Reports/Ledger.vue
 //
-//  "All Entries" — every sale, expense, inventory/equipment
-//  purchase in one chronological list. Data comes straight from
+//  "All Entries" — everything recorded in the period in one
+//  chronological list. Data comes straight from
 //  ReportDataService::ledger() via ReportController::ledger(); this
 //  page only renders it, filters by date range, and exposes
 //  print/export. Deliberately just one flat table — the point of
@@ -45,6 +45,27 @@ const TYPE_KEYS = {
     equipment_purchase: 'typeEquipmentPurchaseLbl',
     sale_return: 'typeSaleReturnLbl',
     purchase_return: 'typePurchaseReturnLbl',
+    opening_balance_receivable: 'typeOpeningCustomerLbl',
+    opening_balance_payable: 'typeOpeningSupplierLbl',
+    opening_balance_inventory: 'typeOpeningStockLbl',
+    opening_balance_equipment: 'typeOpeningEquipmentLbl',
+    opening_balance_cash: 'typeOpeningCashLbl',
+    opening_balance_bank: 'typeOpeningBankLbl',
+    payment_in: 'typePaymentInLbl',
+    payment_out: 'typePaymentOutLbl',
+    credit_applied: 'typeCreditAppliedLbl',
+    transfer_bank_to_cash: 'transfer_type_bank_to_cash',
+    transfer_cash_to_bank: 'transfer_type_cash_to_bank',
+    transfer_bank_to_wallet: 'transfer_type_bank_to_wallet',
+    transfer_wallet_to_bank: 'transfer_type_wallet_to_bank',
+    transfer_cash_to_wallet: 'transfer_type_cash_to_wallet',
+    transfer_wallet_to_cash: 'transfer_type_wallet_to_cash',
+    custody_given: 'typeCustodyGivenLbl',
+    custody_settled: 'typeCustodySettledLbl',
+    owner_in: 'typeOwnerInLbl',
+    owner_out: 'typeOwnerOutLbl',
+    production_order: 'typeProductionOrderLbl',
+    production_labor_closeout: 'typeProductionLaborCloseoutLbl',
 };
 
 const STATUS_BADGE = {
@@ -102,7 +123,8 @@ const pdfHref = computed(() => route('app.reports.ledger.export', { format: 'pdf
                         <td class="num" :data-label="t('amountLbl')">{{ currency }} {{ money(entry.amount) }}</td>
                         <td class="num" :data-label="t('balanceLbl')">{{ currency }} {{ money(entry.balance) }}</td>
                         <td :data-label="t('statusLbl')">
-                            <span class="badge" :class="STATUS_BADGE[entry.status]">{{ t(`status${entry.status.charAt(0).toUpperCase()}${entry.status.slice(1)}Lbl`) }}</span>
+                            <span v-if="entry.status" class="badge" :class="STATUS_BADGE[entry.status]">{{ t(`status${entry.status.charAt(0).toUpperCase()}${entry.status.slice(1)}Lbl`) }}</span>
+                            <template v-else>—</template>
                         </td>
                     </tr>
                 </tbody>

@@ -388,7 +388,7 @@ describe('correcting a saved expense', () => {
         expect(w.find('.confirm-dialog').exists()).toBe(false)
         expect(saved[0].method).toBe('put')
         expect(saved[0].url).toBe('/app.expenses.update/9')
-        expect(Object.keys(saved[0].data).sort()).toEqual(['amount', 'category_id', 'date', 'due_date', 'is_production_labor', 'vendor_id'])
+        expect(Object.keys(saved[0].data).sort()).toEqual(['amount', 'category_id', 'date', 'is_production_labor', 'vendor_id'])
         expect(saved[0].data.amount).toBe(1200)
     })
 

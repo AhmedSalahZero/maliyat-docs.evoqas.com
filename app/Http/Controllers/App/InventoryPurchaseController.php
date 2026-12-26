@@ -59,6 +59,7 @@ class InventoryPurchaseController extends Controller
     public function index(): Response
     {
         $purchases = InventoryPurchase::query()
+            ->withExists('installments')
             ->with(['vendor:id,name', 'lines.item:id,name', 'lines.returnLines:id,inventory_purchase_line_id,qty', 'returns:id,inventory_purchase_id,date,amount,refund_amount,refund_method', 'payments'])
             ->latest('date')
             ->latest('id')
@@ -67,6 +68,7 @@ class InventoryPurchaseController extends Controller
                 'id'          => $purchase->id,
                 'date'        => $purchase->date->toDateString(),
                 'due_date'    => $purchase->due_date?->toDateString(),
+                'has_installments' => (bool) $purchase->installments_exists,
                 'vendor_id'   => $purchase->vendor_id,
                 'vendor'      => $purchase->vendor?->name,
                 'lines'       => $purchase->lines->map(fn ($line) => [
@@ -225,6 +227,7 @@ class InventoryPurchaseController extends Controller
             $oldItemIds = $inventoryPurchase->lines()->pluck('item_id')->filter()->unique();
             $oldDate    = $inventoryPurchase->date->toDateString();
 
+            $this->paymentRecorder->moveOpenInstallment($inventoryPurchase, $data['due_date'] ?? null);
             $this->journal->reverseEntriesFor($inventoryPurchase);
 
             $inventoryPurchase->update([

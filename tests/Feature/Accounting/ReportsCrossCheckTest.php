@@ -146,8 +146,9 @@ class ReportsCrossCheckTest extends TestCase
         $dash = $this->props('/app/dashboard?period=year');
         $cairo = collect($dash['top_customers'])->firstWhere('id', $this->cairoMart->id);
 
-        // Cairo Mart bought 8,220 + 14% = 9,370.80 this year. Its 27,700 is a balance carried in from before.
-        $this->assertMoney(9370.80, (float) ($cairo['value'] ?? 0), 'Cairo Mart on the top customers list');
+        // Cairo Mart bought 8,220 + 14% = 9,370.80 this year and sent back 1,370 + 14% = 1,561.80.
+        // Its 27,700 is a balance carried in from before.
+        $this->assertMoney(7809.00, (float) ($cairo['value'] ?? 0), 'Cairo Mart on the top customers list');
     }
 
     /** S15: the P&L export shows every line the screen shows, owners' profit pay included. */

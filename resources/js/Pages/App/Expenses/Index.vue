@@ -32,7 +32,7 @@ import { useAppTranslations } from '@/composables/useAppTranslations';
 import { useMoneyFormat } from '@/composables/useMoneyFormat';
 import { todayIso, addDaysIso } from '@/Utils/date';
 import { useBusinessType } from '@/composables/useBusinessType';
-import { scrollToForm } from '@/composables/useScrollToForm';
+import { scrollToForm, scrollToProblem } from '@/composables/useScrollToForm';
 import { usePermissions } from '@/composables/usePermissions';
 
 const props = defineProps({
@@ -45,12 +45,13 @@ const props = defineProps({
 });
 
 const page = usePage();
-const { t, locale } = useAppTranslations();
+const { t, locale, localName } = useAppTranslations();
 const { isProduction } = useBusinessType();
 
 // The form card, so pressing Edit can bring the FORM into view
 // rather than the top of the document — see useScrollToForm.
 const formCard = ref(null);
+const saveProblems = ref(null);
 
 // Delete is company-admin only — mirrors Controller::authorizeDelete().
 const { canDelete } = usePermissions();
@@ -102,6 +103,11 @@ async function saveRename(newName) {
             const idx = vendorList.value.findIndex((v) => v.id === data.id);
             if (idx !== -1) vendorList.value[idx] = data;
         } else if (renameTarget.value === 'category' && selectedCategory.value) {
+            // Saved unchanged: nothing to rename, and the other language stays.
+            if (newName === localName(selectedCategory.value.name, selectedCategory.value.name_ar)) {
+                renameTarget.value = null;
+                return;
+            }
             const { data } = await axios.patch(route('app.categories.update', selectedCategory.value.id), { name: newName }, { headers: { Accept: 'application/json' } });
             const idx = categoryList.value.findIndex((c) => c.id === data.id);
             if (idx !== -1) categoryList.value[idx] = data;
@@ -223,7 +229,15 @@ async function createCategory(name) {
 watch(() => props.expenses.data, (rows) => {
     if (!editingExpense.value) return;
     const fresh = rows.find((row) => row.id === editingExpense.value.id);
-    if (editingExpense.value && fresh) editingExpense.value = fresh;
+    if (!fresh) return;
+
+    // A payment recorded in the panel below moves the due date to the next
+    // installment. A date typed before that stays only when it is later than
+    // the new one: an earlier date was about the installment just paid.
+    const before = editingExpense.value.due_date ?? null;
+    const now = fresh.due_date ?? null;
+    if (form.due_date === before || (now !== before && !(form.due_date > now))) form.due_date = now;
+    editingExpense.value = fresh;
 });
 
 function startEdit(expense) {
@@ -270,6 +284,7 @@ function submitCreate() {
     })).post(route('app.expenses.store'), {
         preserveScroll: true,
         onSuccess: () => Object.assign(form, defaultFormState()),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -289,6 +304,7 @@ function submitRecurring() {
     })).post(route('app.expenses.recurring.store'), {
         preserveScroll: true,
         onSuccess: () => Object.assign(form, defaultFormState()),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -298,11 +314,17 @@ function doSubmitEdit(id) {
         category_id: data.category_id,
         date: data.date,
         amount: data.amount,
-            due_date: data.due_date || null,
+        // Only a date the user changed: a payment recorded on another screen
+        // since the form was opened has already moved the stored one. One that
+        // is now before the record's own date is sent, to be refused.
+        ...(data.due_date === (editingExpense.value?.due_date ?? null) && !(data.due_date && data.date > data.due_date)
+            ? {}
+            : { due_date: data.due_date || null }),
         is_production_labor: data.is_production_labor,
     })).put(route('app.expenses.update', id), {
         preserveScroll: true,
         onSuccess: () => cancelEdit(),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -503,7 +525,7 @@ function freqLabel(freq) {
                 <div class="field">
                     <label for="edit-due-date">{{ t('dueDateLbl') }}</label>
                     <input id="edit-due-date" v-model="form.due_date" type="date" class="inp-date" style="width: 15rem;">
-                    <p class="form-hint">{{ t('dueDateNoneHint') }}</p>
+                    <p v-if="!editingExpense.has_installments" class="form-hint">{{ t('dueDateNoneHint') }}</p>
                 </div>
             </div>
             <div v-if="form.errors.due_date" class="form-error">{{ form.errors.due_date }}</div>
@@ -529,7 +551,7 @@ function freqLabel(freq) {
             <!-- Any server problem that has no message of its own above
                  (e.g. instalment count, payment method) — so a refused
                  save is never silent. -->
-            <div v-if="otherErrors.length" class="alert warning" style="margin-top: 12px;">
+            <div v-if="otherErrors.length" ref="saveProblems" class="alert warning" style="margin-top: 12px;">
                 <div v-for="message in otherErrors" :key="message">{{ message }}</div>
             </div>
 
@@ -551,7 +573,7 @@ function freqLabel(freq) {
             <div v-for="series in props.recurringSeries" :key="series.recurring_id" class="settle-item">
                 <div class="settle-top">
                     <div>
-                        <div class="who">{{ series.vendor }} — {{ series.category }}</div>
+                        <div class="who">{{ series.vendor }} — {{ localName(series.category, series.category_ar) }}</div>
                         <div class="meta">
                             {{ currency }} {{ money(series.amount) }} · {{ freqLabel(series.frequency) }} ·
                             <span v-if="!series.has_unpaid" class="badge ok">{{ t('allPaidLbl') }}</span>
@@ -576,7 +598,7 @@ function freqLabel(freq) {
                 <div class="settle-top">
                     <div>
                         <div class="who">
-                            {{ expense.vendor }} — {{ expense.category }}
+                            {{ expense.vendor }} — {{ localName(expense.category, expense.category_ar) }}
                             <span v-if="expense.is_recurring" class="badge info">{{ expense.recurring_index }}/{{ expense.recurring_count }}</span>
                             <span v-if="expense.is_production_labor" class="badge info">{{ t('isProductionLaborBadge') }}</span>
                         </div>
@@ -617,7 +639,7 @@ function freqLabel(freq) {
         <RenameModal
             :open="renameTarget !== null"
             :title="renameTarget === 'vendor' ? t('renameVendorTitle') : t('renameCategoryTitle')"
-            :current-name="(renameTarget === 'vendor' ? selectedVendor?.name : selectedCategory?.name) ?? ''"
+            :current-name="(renameTarget === 'vendor' ? selectedVendor?.name : localName(selectedCategory?.name, selectedCategory?.name_ar)) ?? ''"
             :saving="renaming"
             @save="saveRename"
             @update:open="(val) => { if (!val) renameTarget = null; }"
