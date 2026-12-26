@@ -407,10 +407,14 @@ class ReviewRegressionTest extends TestCase
     private function vanBoughtInJune(): void
     {
         $this->openWith(0, 100000);
+        // Recorded in November, so November itself falls due later.
+        $today = now();
+        $this->travelTo('2026-11-15');
         $this->ok('POST', '/app/equipment-purchases', [
             'vendor_id' => $this->vendor('Toyota')->id, 'category_id' => $this->equipmentCategory('Vehicle')->id,
             'name' => 'Van', 'qty' => 1, 'unit_price' => 60000, 'date' => '2026-06-01', 'mode' => 'now', 'method' => 'bank',
         ]);
+        $this->travelTo($today);
         $this->company->forceFill(['depreciation_checked_on' => '2026-12-06'])->save();
     }
 

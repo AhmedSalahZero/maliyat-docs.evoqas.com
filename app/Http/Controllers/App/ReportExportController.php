@@ -45,7 +45,7 @@ class ReportExportController extends Controller
         $l = $this->labels();
         $currency = $this->currency();
 
-        $statusLabel = fn (string $s) => $l['status_'.$s];
+        $statusLabel = fn (?string $s) => $s === null ? '—' : $l['status_'.$s];
         $typeLabel   = fn (string $t) => $l['type_'.$t];
 
         $rows = $entries->map(fn ($e) => [
@@ -106,7 +106,7 @@ class ReportExportController extends Controller
 
         $rows[] = ['cells' => [$l['operating_expenses'], '', ''], 'emphasis' => 'heading'];
         foreach ($data['expenses_by_category'] as $r) {
-            $rows[] = ['cells' => [$r->category, $amountCell((float) $r->total), $pct((float) $r->percent_of_revenue)], 'indent' => true];
+            $rows[] = ['cells' => [app()->getLocale() === 'ar' && $r->category_ar ? $r->category_ar : $r->category, $amountCell((float) $r->total), $pct((float) $r->percent_of_revenue)], 'indent' => true];
         }
         $rows[] = ['cells' => [$l['total_operating_expenses'], $amountCell($data['operating_expenses']), $pct($data['operating_expenses_percent'])], 'emphasis' => 'total'];
 
@@ -302,7 +302,27 @@ class ReportExportController extends Controller
             ];
         })->values();
 
+        // Each amount with its currency, and the difference from the total
+        // above only when there is one, as on the screen.
+        $byAccount = collect($data['by_account'])->map(fn ($a) => [
+            $l['place_'.$a['account']],
+            ...array_map(fn (string $key) => $this->money($a[$key], $currency), ['opening', 'in', 'out', 'transfers', 'closing']),
+        ]);
+
+        if (abs($data['account_difference']) > FinancialRules::AMOUNT_TOLERANCE) {
+            $byAccount->push([$l['account_difference'], '', '', '', '', $this->money($data['account_difference'], $currency)]);
+        }
+
         $doc = $this->baseDoc($l['report_cashflow'], $from, $to, [
+            [
+                'heading' => $l['by_account'],
+                'columns' => [
+                    ['label' => $l['account_place']], ['label' => $l['account_opening'], 'align' => 'end'],
+                    ['label' => $l['cash_in'], 'align' => 'end'], ['label' => $l['cash_out'], 'align' => 'end'],
+                    ['label' => $l['account_transfers'], 'align' => 'end'], ['label' => $l['account_closing'], 'align' => 'end'],
+                ],
+                'rows'    => $byAccount->all(),
+            ],
             [
                 'heading' => $l['by_method'],
                 'columns' => [['label' => $l['method']], ['label' => $l['cash_in'], 'align' => 'end'], ['label' => $l['cash_out'], 'align' => 'end']],
@@ -705,6 +725,15 @@ class ReportExportController extends Controller
             'type_sale' => 'Sale', 'type_expense' => 'Expense', 'type_inventory_purchase' => 'Inventory purchase', 'type_equipment_purchase' => 'Equipment purchase',
             'type_produced' => 'Produced', 'type_consumed' => 'Consumed',
             'type_sale_return' => 'Sales return', 'type_purchase_return' => 'Purchase return',
+            'by_account' => 'Cash, bank and wallet', 'account_place' => 'Account', 'account_opening' => 'Opening', 'account_transfers' => 'Transfers', 'account_closing' => 'Closing', 'account_difference' => 'Payments not in the ledger',
+            'place_cash' => 'Safe', 'place_bank' => 'Bank (with Visa and InstaPay)', 'place_wallet' => 'Electronic wallet',
+            'type_opening_balance_receivable' => 'Opening balance: customer', 'type_opening_balance_payable' => 'Opening balance: supplier', 'type_opening_balance_inventory' => 'Opening balance: stock', 'type_opening_balance_equipment' => 'Opening balance: equipment',
+            'type_opening_balance_cash' => 'Opening balance: cash', 'type_opening_balance_bank' => 'Opening balance: bank',
+            'type_payment_in' => 'Money received', 'type_payment_out' => 'Money paid', 'type_credit_applied' => 'Customer credit used',
+            'type_transfer_bank_to_cash' => 'Transfer: bank to safe', 'type_transfer_cash_to_bank' => 'Transfer: safe to bank', 'type_transfer_bank_to_wallet' => 'Transfer: bank to wallet',
+            'type_transfer_wallet_to_bank' => 'Transfer: wallet to bank', 'type_transfer_cash_to_wallet' => 'Transfer: safe to wallet', 'type_transfer_wallet_to_cash' => 'Transfer: wallet to safe',
+            'type_custody_given' => 'Custody given', 'type_custody_settled' => 'Custody settled', 'type_owner_in' => 'Received from owner', 'type_owner_out' => 'Paid to owner',
+            'type_production_order' => 'Production run', 'type_production_labor_closeout' => 'Production labor closed out',
             'report_ledger' => 'All Entries', 'report_pl' => 'Profit & Loss', 'report_customer_statement' => 'Customer Statement',
             'report_supplier_statement' => 'Supplier Statement', 'report_inventory_statement' => 'Inventory Statement', 'report_cashflow' => 'Cash Flow',
             'report_trial_balance' => 'Trial Balance', 'report_journal' => 'Journal',
@@ -749,6 +778,15 @@ class ReportExportController extends Controller
             'type_sale' => 'بيع', 'type_expense' => 'مصروف', 'type_inventory_purchase' => 'شراء مخزون', 'type_equipment_purchase' => 'شراء معدات',
             'type_produced' => 'إنتاج', 'type_consumed' => 'استهلاك',
             'type_sale_return' => 'مرتجع مبيعات', 'type_purchase_return' => 'مرتجع مشتريات',
+            'by_account' => 'الخزينة والبنك والمحفظة', 'account_place' => 'الحساب', 'account_opening' => 'أول المدة', 'account_transfers' => 'التحويلات', 'account_closing' => 'آخر المدة', 'account_difference' => 'مدفوعات غير مسجلة في القيود',
+            'place_cash' => 'الخزينة', 'place_bank' => 'البنك (مع فيزا وإنستاباي)', 'place_wallet' => 'المحفظة الإلكترونية',
+            'type_opening_balance_receivable' => 'رصيد افتتاحي: عميل', 'type_opening_balance_payable' => 'رصيد افتتاحي: مورد', 'type_opening_balance_inventory' => 'رصيد افتتاحي: مخزون', 'type_opening_balance_equipment' => 'رصيد افتتاحي: معدات',
+            'type_opening_balance_cash' => 'رصيد افتتاحي: الخزينة', 'type_opening_balance_bank' => 'رصيد افتتاحي: البنك',
+            'type_payment_in' => 'تحصيل', 'type_payment_out' => 'سداد', 'type_credit_applied' => 'استخدام رصيد عميل',
+            'type_transfer_bank_to_cash' => 'تحويل من البنك للخزينة', 'type_transfer_cash_to_bank' => 'تحويل من الخزينة للبنك', 'type_transfer_bank_to_wallet' => 'تحويل من البنك للمحفظة',
+            'type_transfer_wallet_to_bank' => 'تحويل من المحفظة للبنك', 'type_transfer_cash_to_wallet' => 'تحويل من الخزينة للمحفظة', 'type_transfer_wallet_to_cash' => 'تحويل من المحفظة للخزينة',
+            'type_custody_given' => 'تسليم عهدة', 'type_custody_settled' => 'تسوية عهدة', 'type_owner_in' => 'استلام من مالك', 'type_owner_out' => 'صرف لمالك',
+            'type_production_order' => 'أمر إنتاج', 'type_production_labor_closeout' => 'تسوية أجور إنتاج',
             'report_ledger' => 'كل القيود', 'report_pl' => 'الأرباح والخسائر', 'report_customer_statement' => 'كشف حساب عميل',
             'report_supplier_statement' => 'كشف حساب مورد', 'report_inventory_statement' => 'كشف حساب المخزون', 'report_cashflow' => 'التدفق النقدي',
             'report_trial_balance' => 'ميزان المراجعة', 'report_journal' => 'دفتر اليومية',

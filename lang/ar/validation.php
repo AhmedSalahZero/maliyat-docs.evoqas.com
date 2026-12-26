@@ -112,6 +112,7 @@ return [
         'amount'                => 'المبلغ',
         'amount_now'            => 'المدفوع الآن',
         'qty'                   => 'الكمية',
+        'useful_life_years'     => 'العمر الإنتاجي',
         'qty_produced'          => 'الكمية المنتَجة',
         'unit_price'            => 'سعر الوحدة',
         'labor_cost'            => 'تكلفة العمالة',

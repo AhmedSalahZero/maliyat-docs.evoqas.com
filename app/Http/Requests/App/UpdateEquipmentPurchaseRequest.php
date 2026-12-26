@@ -27,6 +27,7 @@ class UpdateEquipmentPurchaseRequest extends FormRequest
             'category_id' => ['required', Rule::exists('categories', 'id')->where('company_id', $companyId)->where('kind', 'equipment')],
             'name'        => ['required', 'string', 'max:150'],
             'qty'         => ['nullable', ...FinancialRules::qty()],
+            'useful_life_years' => ['nullable', 'integer', 'min:1', 'max:100'],
             'unit_price'  => ['required', ...FinancialRules::amount(0)],
             'date'        => ['required', ...FinancialRules::date()],
             // A due date entered wrongly at creation could never be
@@ -61,6 +62,7 @@ class UpdateEquipmentPurchaseRequest extends FormRequest
             $this->rejectTotalAboveCeiling($validator, $total, 'unit_price');
             $this->rejectAmountNowAboveTotal($validator, $total);
             $this->rejectDateAfterPayments($validator, $this->route('equipmentPurchase'));
+            $this->rejectInstallmentDueDate($validator, $this->route('equipmentPurchase'));
         });
     }
 }

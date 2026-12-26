@@ -13,12 +13,33 @@ class Category extends Model
     protected $fillable = ['company_id', 'name', 'name_ar', 'kind', 'default_useful_life_years'];
 
     // Every equipment category the user adds themselves gets this —
-    // "if user add any new item make it 5 years". Entirely invisible
-    // in the UI; only ever read by the depreciation command.
+    // "if user add any new item make it 5 years". A new asset starts
+    // from its category's life, and the user can change it there.
     public const DEFAULT_EQUIPMENT_USEFUL_LIFE_YEARS = 5;
 
     /** The helper category opening-balance payables point at. */
     public const SYSTEM_OPENING_NAME = 'Opening Balance';
+
+    protected static function booted(): void
+    {
+        static::updating(function (Category $category) {
+            // The Arabic name belongs to the old name. Without this a
+            // renamed category would keep showing the old one in Arabic.
+            if ($category->isDirty('name') && ! $category->isDirty('name_ar')) {
+                $category->name_ar = null;
+            }
+        });
+
+        // Its expense account carries the same name in the reports.
+        static::updated(function (Category $category) {
+            if ($category->wasChanged(['name', 'name_ar'])) {
+                Account::query()
+                    ->where('company_id', $category->company_id)
+                    ->where('code', "EXP-{$category->id}")
+                    ->update(['name' => $category->name, 'name_ar' => $category->name_ar]);
+            }
+        });
+    }
 
     /** Real categories only — not the system helper. */
     public function scopeSelectable($query)
@@ -44,8 +65,8 @@ class Category extends Model
      * skips names that already exist for that company+kind.
      *
      * The equipment categories also get their depreciation useful
-     * life seeded here (invisible to the user, read only by the
-     * depreciation command) — Machine 10yr, Vehicle 5yr, Mobile/
+     * life seeded here (what a new asset of that category starts
+     * from) — Machine 10yr, Vehicle 5yr, Mobile/
      * Computer 3yr, Furniture 5yr, Other 5yr.
      */
     public static function seedDefaults(int $companyId): void

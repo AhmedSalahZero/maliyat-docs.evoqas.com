@@ -163,12 +163,14 @@ class ExpensesAssetsCustodyOwnerTest extends TestCase
             'vendor_id' => $this->vendor('Dell Egypt')->id, 'category_id' => $this->equipmentCategory('Mobile/Computer')->id,
             'name' => 'Laptop', 'qty' => 1, 'unit_price' => 36000, 'date' => '2026-01-31', 'mode' => 'now', 'method' => 'bank',
         ]);
-        app(DepreciationService::class)->catchUpCompany($this->company->fresh(), Carbon::parse('2026-04-10'));
 
         $dates = DB::table('journal_entries')->where('memo', 'Depreciation')->orderBy('date')->pluck('date')->all();
         // 36,000 / 36 months = 1,000 a month.
-        $this->assertSame(['2026-01-31', '2026-02-28', '2026-03-31'], $dates);
-        $this->assertMoney(-3000.00, $this->gl('1310'));
+        $this->assertSame([
+            '2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30', '2026-05-31', '2026-06-30',
+            '2026-07-31', '2026-08-31', '2026-09-30', '2026-10-31', '2026-11-30',
+        ], $dates);
+        $this->assertMoney(-11000.00, $this->gl('1310'));
     }
 
     /** S29a: custody float settled, then the settled custody is deleted. */

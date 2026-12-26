@@ -175,13 +175,13 @@ describe('lines', () => {
         expect(service.find('.line-hint--warn').exists()).toBe(false)
     })
 
-    test('stock shortage messages from the server appear under the lines, each once', async () => {
+    test('stock shortage messages from the server appear under the lines and beside Save, each once', async () => {
         const w = open()
         state(w).form.errors['lines.0.qty'] = 'Only 2 pc of Tea were in stock on 5 Sep.'
         state(w).form.errors['lines.1.qty'] = 'Only 2 pc of Tea were in stock on 5 Sep.'
         await nextTick()
         expect(w.findAll('.form-error').filter((e) => e.text().includes('Only 2 pc'))).toHaveLength(1)
-        expect(w.find('.alert.warning').exists()).toBe(false)
+        expect(w.findAll('.save-problems > div')).toHaveLength(1)
     })
 })
 
@@ -378,7 +378,7 @@ describe('correcting a sale', () => {
         expect(w.find('.confirm-dialog').exists()).toBe(false)
         expect(saved[0].method).toBe('put')
         expect(saved[0].url).toBe('/app.sales.update/3')
-        expect(Object.keys(saved[0].data).sort()).toEqual(['customer_id', 'date', 'due_date', 'lines', 'sales_channel_id'])
+        expect(Object.keys(saved[0].data).sort()).toEqual(['customer_id', 'date', 'lines', 'sales_channel_id'])
     })
 
     test('a part-paid sale asks first, saying what was paid and what changes', async () => {

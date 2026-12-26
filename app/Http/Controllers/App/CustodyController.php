@@ -46,7 +46,7 @@ class CustodyController extends Controller
     {
         $custodies = Custody::query()
             ->with('holder:id,name')
-            ->with('settlementLines.category:id,name')
+            ->with('settlementLines.category:id,name,name_ar')
             ->latest('given_at')
             ->latest('id')
             ->paginate(20)
@@ -65,6 +65,7 @@ class CustodyController extends Controller
                 'settlement_lines'  => $custody->settlementLines->map(fn ($line) => [
                     'description' => $line->description,
                     'category'    => $line->category?->name,
+                    'category_ar' => $line->category?->name_ar,
                     'amount'      => (float) $line->amount,
                 ]),
             ]);

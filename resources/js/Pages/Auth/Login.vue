@@ -150,7 +150,7 @@ onMounted(() => {
                         : 'Maliyat Docs helps micro-business owners record sales, expenses, and inventory in plain language — no accounting background needed.' }}
                 </p>
                 <p class="ip-login__hero-badge">
-                    {{ locale === 'ar' ? '٦٠ يوماً مجاناً — بدون بطاقة ائتمان' : '60 days free — no card required' }}
+                    {{ locale === 'ar' ? '60 يوماً مجاناً — بدون بطاقة ائتمان' : '60 days free — no card required' }}
                 </p>
             </div>
 

@@ -54,7 +54,8 @@ class ExpenseController extends Controller
         Category::seedDefaults(auth()->user()->company_id);
 
         $expenses = Expense::query()
-            ->with(['vendor:id,name', 'category:id,name', 'payments'])
+            ->withExists('installments')
+            ->with(['vendor:id,name', 'category:id,name,name_ar', 'payments'])
             ->latest('date')
             ->latest('id')
             ->paginate(20)
@@ -63,10 +64,12 @@ class ExpenseController extends Controller
                 'is_opening_balance' => (bool) $expense->is_opening_balance,
                 'date'             => $expense->date->toDateString(),
                 'due_date'    => $expense->due_date?->toDateString(),
+                'has_installments' => (bool) $expense->installments_exists,
                 'vendor_id'        => $expense->vendor_id,
                 'vendor'           => $expense->vendor?->name,
                 'category_id'      => $expense->category_id,
                 'category'         => $expense->category?->name,
+                'category_ar'      => $expense->category?->name_ar,
                 'amount'           => (float) $expense->amount,
                 'paid_amount'      => $expense->paidAmount(),
                 'balance'          => $expense->balance(),
@@ -170,6 +173,7 @@ class ExpenseController extends Controller
             $settledBefore = $expense->is_production_labor ? $expense->production_labor_applied_snapshot : null;
             $figuresBefore = [round((float) $expense->amount, 2), $expense->date->toDateString(), (bool) $expense->is_production_labor];
 
+            $this->paymentRecorder->moveOpenInstallment($expense, $data['due_date'] ?? null);
             $this->journal->reverseEntriesFor($expense);
 
             $expense->update([
@@ -364,7 +368,7 @@ class ExpenseController extends Controller
             ->leftJoin('categories', 'categories.id', '=', 'e.category_id')
             ->select([
                 'e.recurring_id', 'e.amount', 'e.recurring_frequency',
-                'vendors.name as vendor_name', 'categories.name as category_name',
+                'vendors.name as vendor_name', 'categories.name as category_name', 'categories.name_ar as category_name_ar',
             ])
             ->get()
             ->keyBy('recurring_id');
@@ -402,6 +406,7 @@ class ExpenseController extends Controller
                 'recurring_id' => $recurringId,
                 'vendor'       => $first->vendor_name ?? null,
                 'category'     => $first->category_name ?? null,
+                'category_ar'  => $first->category_name_ar ?? null,
                 'amount'       => (float) ($first->amount ?? 0),
                 'frequency'    => $first->recurring_frequency ?? null,
                 'paid_count'   => $totalCount - $unpaidCount,

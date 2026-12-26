@@ -102,7 +102,7 @@ moving average =  ───────────────────  =  
 
 **Three things worth knowing:**
 
-1. It is a **true moving average**, not a period-end one. The pool is rebuilt one calendar day at a time: that day's stock IN (purchases, finished goods from production) is added and the average recalculated **before** that day's stock OUT (sales, raw material consumed) is priced at it.
+1. It is a **true moving average**, not a period-end one. The pool is rebuilt one calendar day at a time: that day's stock IN (purchases, finished goods from production) is added, goods sent back to suppliers that day are taken out at what they were bought for, and the average is recalculated **before** the rest of that day's stock OUT (sales, raw material consumed) is priced at it.
 2. Sold and consumed stock **leaves the pool**. The average describes what the stock still on the shelf is worth, not an average of everything ever bought.
 3. **There are no closed periods.** Editing or deleting a past purchase, sale or production run re-runs that item's cost forward from that date to today, and cascades into anything downstream — including the finished product a raw material feeds.
 

@@ -36,7 +36,8 @@ import ReturnModal from '@/Components/App/ReturnModal.vue';
 import { useAppTranslations } from '@/composables/useAppTranslations';
 import { useMoneyFormat } from '@/composables/useMoneyFormat';
 import { todayIso, addDaysIso } from '@/Utils/date';
-import { scrollToForm } from '@/composables/useScrollToForm';
+import { isUnusualVat } from '@/Utils/vat';
+import { scrollToForm, scrollToProblem } from '@/composables/useScrollToForm';
 import { usePermissions } from '@/composables/usePermissions';
 import { useBusinessType } from '@/composables/useBusinessType';
 
@@ -84,6 +85,9 @@ function fmt(template, replacements) {
 // ── Lookup lists — start from server props, grow when "+ Add new…" is used ──
 const customerList = ref([...props.customers]);
 const itemList = ref([...props.items]);
+// The page stays open after a save, so the list has to follow the server:
+// units and average cost change with every purchase.
+watch(() => props.items, (items) => { itemList.value = [...items]; });
 const channelList = ref([...props.paymentChannels]);
 const salesChannelList = ref([...props.salesChannels]);
 const creatingCustomer = ref(false);
@@ -318,6 +322,23 @@ function onUnitChange(index, factor) {
     line.base_unit_name = item?.base_unit_name ?? 'unit';
 }
 
+// The unit the item is counted in. 'unit' is what is stored when none was typed.
+function baseUnitName(line) {
+    const name = itemList.value.find((i) => i.id === line.item_id)?.base_unit_name;
+
+    return name && name !== 'unit' ? name : t('inv_piece_placeholder');
+}
+
+// The item's average cost per piece when this line sells it for less,
+// null otherwise. Before VAT, and a carton price is compared per piece.
+// Only a warning: selling below cost is allowed.
+function costAbovePrice(line) {
+    const cost = Number(itemList.value.find((i) => i.id === line.item_id)?.average_cost) || 0;
+    if (cost <= 0 || line.unit_price === null || line.unit_price === '') return null;
+
+    return Number(line.unit_price) / (Number(line.qty_per_uom) || 1) < cost - 0.004 ? cost : null;
+}
+
 async function createCustomer(name) {
     creatingCustomer.value = true;
     try {
@@ -368,7 +389,15 @@ async function createSalesChannel(name) {
 watch(() => props.sales.data, (rows) => {
     if (!editingSale.value) return;
     const fresh = rows.find((row) => row.id === editingSale.value.id);
-    if (fresh) editingSale.value = fresh;
+    if (!fresh) return;
+
+    // A payment recorded in the panel below moves the due date to the next
+    // installment. A date typed before that stays only when it is later than
+    // the new one: an earlier date was about the installment just paid.
+    const before = editingSale.value.due_date ?? null;
+    const now = fresh.due_date ?? null;
+    if (form.due_date === before || (now !== before && !(form.due_date > now))) form.due_date = now;
+    editingSale.value = fresh;
 });
 
 function startEdit(sale) {
@@ -421,6 +450,9 @@ function submit() {
     }
 }
 
+// The box above Save that says why a save was refused.
+const saveProblems = ref(null);
+
 function submitCreate() {
     // Captured now, because the form is emptied the moment the sale
     // is saved and the "… recorded" line still needs to say what.
@@ -459,6 +491,7 @@ function submitCreate() {
             lastRecorded.value = recordedSummary;
             resetForNextSale();
         },
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -468,10 +501,16 @@ function doSubmitEdit(saleId) {
         sales_channel_id: data.sales_channel_id,
         date: data.date,
         lines: data.lines.filter(isFilledLine),
-            due_date: data.due_date || null,
+        // Only a date the user changed: a payment recorded on another screen
+        // since the form was opened has already moved the stored one. One that
+        // is now before the record's own date is sent, to be refused.
+        ...(data.due_date === (editingSale.value?.due_date ?? null) && !(data.due_date && data.date > data.due_date)
+            ? {}
+            : { due_date: data.due_date || null }),
     })).put(route('app.sales.update', saleId), {
         preserveScroll: true,
         onSuccess: () => cancelEdit(),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -891,6 +930,8 @@ function saleItemsLabel(sale) {
                                 </label>
                                 <span v-if="lineTaxText(line)" class="line-tax__amounts">{{ lineTaxText(line) }}</span>
                             </div>
+                            <div v-if="isUnusualVat(line.vat_rate)" class="line-warning">{{ t('unusualVatWarning', { rate: Number(line.vat_rate) }) }}</div>
+                            <div v-if="costAbovePrice(line)" class="line-warning">{{ t('belowCostWarning', { cost: `${currency} ${money(costAbovePrice(line))}`, unit: baseUnitName(line) }) }}</div>
                         </td>
                     </tr>
                     </template>
@@ -981,7 +1022,7 @@ function saleItemsLabel(sale) {
                 <div class="field">
                     <label for="edit-due-date">{{ t('dueDateLbl') }}</label>
                     <input id="edit-due-date" v-model="form.due_date" type="date" class="inp-date" style="width: 15rem;">
-                    <p class="form-hint">{{ t('dueDateNoneHint') }}</p>
+                    <p v-if="!editingSale.has_installments" class="form-hint">{{ t('dueDateNoneHint') }}</p>
                 </div>
             </div>
             <div v-if="form.errors.due_date" class="form-error">{{ form.errors.due_date }}</div>
@@ -1003,10 +1044,12 @@ function saleItemsLabel(sale) {
                 @create-channel="createChannel"
             />
 
-            <!-- Any problem not already shown next to its own field above,
+            <!-- What is wrong with a line is said again here: the table can be
+                 far above the button. Then any problem not shown next to its
+                 own field above,
                  in plain words, so a failed save is never silent. -->
-            <div v-if="otherErrors.length" class="alert warning" style="margin-top: 12px;">
-                <div v-for="message in otherErrors" :key="message">{{ message }}</div>
+            <div v-if="otherErrors.length || lineQtyErrors.length" ref="saveProblems" class="alert warning save-problems" style="margin-top: 12px;">
+                <div v-for="message in [...lineQtyErrors, ...otherErrors]" :key="message">{{ message }}</div>
             </div>
 
             <div class="submit-row" style="display: flex; gap: 10px;">

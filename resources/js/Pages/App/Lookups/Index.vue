@@ -35,7 +35,7 @@ const props = defineProps({
     categories: { type: Object, default: () => ({ data: [], links: [] }) },
 });
 
-const { t, locale } = useAppTranslations();
+const { t, locale, localName } = useAppTranslations();
 const { isProduction } = useBusinessType();
 
 const TABS = [
@@ -229,12 +229,14 @@ watch(() => props.tab, () => {
 
 // ── Categories (items tab only, rename in place + add new) ───────
 const editingCategoryId = ref(null);
+const editingCategoryName = ref('');
 const categoryForm = useForm({ name: '' });
 
 function startCategoryEdit(category) {
     categoryForm.reset();
     categoryForm.clearErrors();
-    categoryForm.name = category.name;
+    categoryForm.name = localName(category.name, category.name_ar);
+    editingCategoryName.value = categoryForm.name;
     editingCategoryId.value = category.id;
 }
 
@@ -245,6 +247,12 @@ function cancelCategoryEdit() {
 }
 
 function saveCategory() {
+    // Saved unchanged: nothing to rename, and the other language stays.
+    if (categoryForm.name.trim() === editingCategoryName.value) {
+        cancelCategoryEdit();
+        return;
+    }
+
     categoryForm.patch(route('app.categories.update', editingCategoryId.value), {
         preserveScroll: true,
         onSuccess: () => { editingCategoryId.value = null; },
@@ -562,7 +570,7 @@ function paginationLabel(label) {
 
                     <tr v-for="category in props.categories.data" :key="category.id">
                         <td>
-                            <span v-if="editingCategoryId !== category.id">{{ category.name }}</span>
+                            <span v-if="editingCategoryId !== category.id">{{ localName(category.name, category.name_ar) }}</span>
                             <template v-else>
                                 <input v-model="categoryForm.name" type="text" required>
                                 <div v-for="(msg, key) in categoryForm.errors" :key="key" class="form-error">{{ msg }}</div>

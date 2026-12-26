@@ -46,8 +46,8 @@ class CategoryController extends Controller
         $data = $request->validated();
 
         // Any equipment category the user adds themselves gets the
-        // default 5-year useful life — entirely invisible to them,
-        // only ever read by the depreciation command.
+        // default 5-year useful life. A new asset of that category starts
+        // from it, and the user can change it there.
         if (($data['kind'] ?? null) === 'equipment') {
             $data['default_useful_life_years'] = Category::DEFAULT_EQUIPMENT_USEFUL_LIFE_YEARS;
         }

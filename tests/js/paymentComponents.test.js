@@ -257,13 +257,13 @@ describe('ReturnModal', () => {
         expect(state(w).errors[0]).toContain('cannot be negative')
     })
 
-    test('a bank refund without choosing the bank is refused', async () => {
+    test('a bank refund can be saved without choosing the bank', async () => {
         const w = await open()
         state(w).form.lines[0].qty = 1
         state(w).form.refund_method = 'bank'
         state(w).submit()
-        expect(saved).toHaveLength(0)
-        expect(state(w).errors[0]).toContain('choose the bank')
+        expect(saved).toHaveLength(1)
+        expect(saved[0].data).toMatchObject({ refund_method: 'bank', payment_channel_id: null })
     })
 
     test('a cash refund is posted to the sale with no bank', async () => {

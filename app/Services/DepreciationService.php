@@ -194,7 +194,7 @@ class DepreciationService
             // a dropped connection — the month was in the ledger but
             // last_depreciated_through had not moved, so the NEXT run
             // posted the same month again. Nothing would have reported
-            // that: depreciation is deliberately invisible to the user,
+            // that: the user never sees the single monthly entries,
             // so a duplicate would surface months later as an asset
             // worth less than it should be, with no way to trace when
             // it happened.

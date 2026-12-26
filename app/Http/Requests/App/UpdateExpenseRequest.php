@@ -56,6 +56,7 @@ class UpdateExpenseRequest extends FormRequest
             }
 
             $this->rejectDateAfterPayments($validator, $this->route('expense'));
+            $this->rejectInstallmentDueDate($validator, $this->route('expense'));
         });
     }
 }

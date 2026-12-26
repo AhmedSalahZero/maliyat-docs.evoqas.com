@@ -58,7 +58,7 @@ const { t, locale } = useAppTranslations();
 const { currency, money } = useMoneyFormat();
 
 function qty(v) {
-    return new Intl.NumberFormat(locale.value === 'ar' ? 'ar-EG' : 'en-US', {
+    return new Intl.NumberFormat(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-US', {
         maximumFractionDigits: 2,
     }).format(v || 0);
 }
@@ -186,6 +186,8 @@ function priceLabelForRow(type) {
                     </div>
                 </div>
             </div>
+
+            <p class="form-hint inventory-cost-rule">{{ t('inventoryCostRuleText') }}</p>
 
             <!-- ══════════════ ONE PRODUCT SELECTED: drill-down ══════════════ -->
             <template v-if="props.selected">

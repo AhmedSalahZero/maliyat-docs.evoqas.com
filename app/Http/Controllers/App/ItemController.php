@@ -45,7 +45,7 @@ class ItemController extends Controller
             'categories' => \App\Models\Category::query()
                 ->selectable()
                 ->orderBy('name')
-                ->paginate(20, ['id', 'name', 'kind'], 'categoryPage'),
+                ->paginate(20, ['id', 'name', 'name_ar', 'kind'], 'categoryPage'),
         ]);
     }
 

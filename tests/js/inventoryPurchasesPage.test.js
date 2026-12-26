@@ -222,7 +222,7 @@ describe('correcting, returning and deleting', () => {
         await saveButton(w).trigger('click')
         expect(saved[0].method).toBe('put')
         expect(saved[0].url).toBe('/app.inventory-purchases.update/6')
-        expect(Object.keys(saved[0].data).sort()).toEqual(['date', 'due_date', 'lines', 'vendor_id'])
+        expect(Object.keys(saved[0].data).sort()).toEqual(['date', 'lines', 'vendor_id'])
     })
 
     test('when something was paid it asks first, then saves', async () => {

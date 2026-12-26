@@ -28,16 +28,14 @@ use Inertia\Response;
 //  "Buy from {vendor}: {type} {name} x{qty} @ {price} for {total},
 //   paid {mode}."
 //
-//  DEPRECIATION — entirely invisible here and in the UI. Every
-//  purchase snapshots a useful_life_years figure from its category
-//  (Category::default_useful_life_years — Machine 10yr, Vehicle
-//  5yr, Mobile/Computer 3yr, Furniture 5yr, anything else 5yr) at
-//  the moment it's bought, so a later change to the category's
-//  default never retroactively changes an already-purchased
-//  asset's depreciation. The actual monthly posting is a separate
-//  scheduled process — see app/Console/Commands/RunDepreciation.php.
-//  Nothing about useful life, accumulated depreciation, or a
-//  depreciation expense is ever shown to the user.
+//  DEPRECIATION — every purchase keeps its own useful_life_years.
+//  The form starts it from the category's default (Machine 10yr,
+//  Vehicle 5yr, Mobile/Computer 3yr, Furniture 5yr, anything else
+//  5yr) and the user can change it, so a later change to the
+//  category's default never changes an asset already bought. The
+//  months that have already closed are posted as soon as the asset
+//  is saved; the following months are posted by DepreciationService's
+//  daily catch-up.
 //
 //  Edit/Delete follow the same pattern as Sales/Expenses/Inventory
 //  — see SaleController's class doc comment. Editing the cost, date
@@ -60,7 +58,8 @@ class EquipmentPurchaseController extends Controller
         Category::seedDefaults(auth()->user()->company_id);
 
         $purchases = EquipmentPurchase::query()
-            ->with(['vendor:id,name', 'category:id,name', 'payments'])
+            ->withExists('installments')
+            ->with(['vendor:id,name', 'category:id,name,name_ar', 'payments'])
             ->latest('date')
             ->latest('id')
             ->paginate(20)
@@ -69,14 +68,17 @@ class EquipmentPurchaseController extends Controller
                 'is_opening_balance' => (bool) $purchase->is_opening_balance,
                 'date'           => $purchase->date->toDateString(),
                 'due_date'    => $purchase->due_date?->toDateString(),
+                'has_installments' => (bool) $purchase->installments_exists,
                 'vendor_id'      => $purchase->vendor_id,
                 'vendor'         => $purchase->vendor?->name,
                 'category_id'    => $purchase->category_id,
                 'category'       => $purchase->category?->name,
+                'category_ar'    => $purchase->category?->name_ar,
                 'name'           => $purchase->name,
                 'qty'            => (float) $purchase->qty,
                 'unit_price'     => (float) $purchase->unit_price,
                 'amount'         => (float) $purchase->amount,
+                'useful_life_years' => (int) $purchase->useful_life_years,
                 'paid_amount'    => $purchase->paidAmount(),
                 'balance'        => $purchase->balance(),
                 'is_paid'        => $purchase->isPaid(),
@@ -96,7 +98,7 @@ class EquipmentPurchaseController extends Controller
 
         return Inertia::render('App/EquipmentPurchases/Index', [
             'vendors'         => Vendor::query()->selectable()->orderBy('name')->get(['id', 'name']),
-            'categories'      => Category::query()->equipmentKind()->orderBy('name')->get(['id', 'name', 'name_ar']),
+            'categories'      => Category::query()->equipmentKind()->orderBy('name')->get(['id', 'name', 'name_ar', 'default_useful_life_years']),
             'paymentChannels' => PaymentChannel::query()->orderBy('name')->get(['id', 'name']),
             'purchases'       => $purchases,
         ]);
@@ -123,7 +125,13 @@ class EquipmentPurchaseController extends Controller
 
         // Had no transaction either — same fix as
         // ExpenseController::store().
-        $this->cash->run(auth()->user()->company_id, function () use ($data, $qty, $amount, $dueDate, $schedule) {
+        //
+        // The depreciation lock stays outside, so the daily catch-up
+        // cannot post this asset's first months at the same moment
+        // (same order as OpeningBalanceService::submit()).
+        $companyId = (int) auth()->user()->company_id;
+
+        $this->depreciation->withCompanyLock($companyId, fn () => $this->cash->run($companyId, function () use ($data, $qty, $amount, $dueDate, $schedule) {
             $purchase = EquipmentPurchase::create([
                 'vendor_id'         => $data['vendor_id'],
                 'category_id'       => $data['category_id'],
@@ -133,7 +141,7 @@ class EquipmentPurchaseController extends Controller
                 'amount'            => $amount,
                 'date'              => $data['date'],
                 'due_date'          => $dueDate,
-                'useful_life_years' => $this->usefulLifeFor($data['category_id']),
+                'useful_life_years' => $data['useful_life_years'] ?? $this->usefulLifeFor($data['category_id']),
                 'created_by'        => auth()->id(),
             ]);
 
@@ -149,7 +157,11 @@ class EquipmentPurchaseController extends Controller
             if ($payment) {
                 $this->journal->postBillPayment($payment);
             }
-        }, 'amount_now');
+
+            // Bought in an earlier month: the closed months are posted
+            // now, so the reports are right as soon as it is saved.
+            $this->depreciation->catchUpAsset($purchase->fresh(), Carbon::today());
+        }, 'amount_now'));
 
         return back()->with('success', 'Equipment purchase recorded.');
     }
@@ -178,7 +190,12 @@ class EquipmentPurchaseController extends Controller
 
         $qty        = (float) ($data['qty'] ?? 1);
         $amount     = FinancialRules::money($qty * $data['unit_price']);
-        $usefulLife = $this->usefulLifeFor($data['category_id']);
+
+        // The asset keeps its own life unless the user types another one.
+        // Another category without a typed life starts from its default.
+        $usefulLife = (int) ($data['useful_life_years'] ?? ((int) $data['category_id'] === (int) $equipmentPurchase->category_id
+            ? $equipmentPurchase->useful_life_years
+            : $this->usefulLifeFor($data['category_id'])));
 
         $figuresChanged = abs($amount - (float) $equipmentPurchase->amount) > FinancialRules::AMOUNT_TOLERANCE
             || $data['date'] !== $equipmentPurchase->date->toDateString()
@@ -198,17 +215,23 @@ class EquipmentPurchaseController extends Controller
         ];
 
         if (! $figuresChanged) {
-            $equipmentPurchase->update($attributes);
-            $this->paymentRecorder->rescaleInstallments($equipmentPurchase->fresh());
+            DB::transaction(function () use ($equipmentPurchase, $attributes, $data) {
+                $this->paymentRecorder->moveOpenInstallment($equipmentPurchase, $data['due_date'] ?? null);
+                $equipmentPurchase->update($attributes);
+                $this->paymentRecorder->rescaleInstallments($equipmentPurchase->fresh());
+            });
 
             return back()->with('success', 'Equipment purchase updated.');
         }
 
         $companyId = (int) $equipmentPurchase->company_id;
 
-        $this->depreciation->withCompanyLock($companyId, function () use ($equipmentPurchase, $attributes) {
-            DB::transaction(function () use ($equipmentPurchase, $attributes) {
+        $this->depreciation->withCompanyLock($companyId, function () use ($equipmentPurchase, $attributes, $data) {
+            DB::transaction(function () use ($equipmentPurchase, $attributes, $data) {
                 $purchase = EquipmentPurchase::query()->lockForUpdate()->findOrFail($equipmentPurchase->id);
+                // Compared with the date the form was checked against: a payment
+                // saved since then may have moved the one on the locked row.
+                $this->paymentRecorder->moveOpenInstallment($equipmentPurchase, $data['due_date'] ?? null);
 
                 $this->journal->reverseEntriesFor($purchase);
 

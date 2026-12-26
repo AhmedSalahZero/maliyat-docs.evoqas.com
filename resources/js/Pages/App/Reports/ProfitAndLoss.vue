@@ -50,7 +50,7 @@ const props = defineProps({
 });
 
 const page = usePage();
-const { t, locale } = useAppTranslations();
+const { t, locale, localName } = useAppTranslations();
 const { currency, money } = useMoneyFormat();
 
 const fromInput = ref(props.from);
@@ -93,7 +93,7 @@ const rows = computed(() => {
 
     list.push({ kind: 'heading', label: t('operatingExpensesLbl') });
     for (const row of props.expenses_by_category) {
-        list.push({ kind: 'child', label: row.category, amount: row.total, percent: row.percent_of_revenue });
+        list.push({ kind: 'child', label: localName(row.category, row.category_ar), amount: row.total, percent: row.percent_of_revenue });
     }
     list.push({ kind: 'total', label: t('totalOperatingExpensesLbl'), amount: props.operating_expenses, percent: props.operating_expenses_percent });
 

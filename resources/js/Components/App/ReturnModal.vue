@@ -125,16 +125,6 @@ function submit() {
         return;
     }
 
-    // Money going back by bank / Visa / InstaPay / wallet must say which
-    // bank or operator (the server checks this too).
-    if (needsRefundChoice.value
-        && !['cash', 'credit'].includes(form.refund_method)
-        && !form.payment_channel_id) {
-        form.setError('payment_channel_id', t('returnChannelRequired'));
-        showErrors();
-        return;
-    }
-
     const url = isSale.value
         ? route('app.sales.returns.store', props.doc.id)
         : route('app.inventory-purchases.returns.store', props.doc.id);

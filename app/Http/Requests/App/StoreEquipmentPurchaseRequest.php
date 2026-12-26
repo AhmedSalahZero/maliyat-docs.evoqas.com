@@ -30,6 +30,7 @@ class StoreEquipmentPurchaseRequest extends FormRequest
             'category_id' => ['required', Rule::exists('categories', 'id')->where('company_id', $companyId)->where('kind', 'equipment')],
             'name'        => ['required', 'string', 'max:150'],
             'qty'         => ['nullable', ...FinancialRules::qty()],
+            'useful_life_years' => ['nullable', 'integer', 'min:1', 'max:100'],
             'unit_price'  => ['required', ...FinancialRules::amount(0)],
             'date'        => ['required', ...FinancialRules::date()],
 

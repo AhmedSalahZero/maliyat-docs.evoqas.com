@@ -102,6 +102,7 @@ class UpdateSaleRequest extends FormRequest
 
             $this->rejectOversellingStock($validator, $this->route('sale'));
             $this->rejectDateAfterPayments($validator, $this->route('sale'));
+            $this->rejectInstallmentDueDate($validator, $this->route('sale'));
         });
     }
 

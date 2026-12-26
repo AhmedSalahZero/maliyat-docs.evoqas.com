@@ -61,11 +61,12 @@ describe('figures', () => {
         expect(open().find('.home-stats').text()).toContain('USD 120,000')
     })
 
-    test('numbers use Arabic-Indic digits when the screen is Arabic', async () => {
+    test('numbers use the digits 1 2 3 when the screen is Arabic', async () => {
         const w = open()
         useAuthStore().locale = 'ar'
         await w.vm.$nextTick()
-        expect(w.find('.home-stats').text()).toMatch(/[٠-٩]/)
+        expect(w.find('.home-stats').text()).toContain('120,000')
+        expect(w.find('.home-stats').text()).not.toMatch(/[٠-٩]/)
     })
 
     test('open invoices and bills link to the Payments screen', () => {
@@ -135,7 +136,7 @@ describe('rankings and charts', () => {
     })
 
     test('sales channels are named in Arabic on the Arabic screen, falling back to English', async () => {
-        const w = open({ sales_by_channel: [{ name: 'Shop', name_ar: 'المحل', value: 10 }, { name: 'Online', name_ar: null, value: 5 }] })
+        const w = open({ sales_by_channel: [{ name: 'Shop', name_ar: 'المحل', value: 10 }, { name: 'Online', name_ar: null, value: 5 }], sales_by_channel_total: 15 })
         expect(state(w).channelLabel({ name: 'Shop', name_ar: 'المحل' })).toBe('Shop')
         useAuthStore().locale = 'ar'
         await w.vm.$nextTick()
@@ -145,7 +146,7 @@ describe('rankings and charts', () => {
     })
 
     test('big totals are shortened for the middle of the chart', () => {
-        const w = open({ sku_sales_total: 1500000, sales_by_channel: [{ name: 'Shop', value: 2500 }] })
+        const w = open({ sku_sales_total: 1500000, sales_by_channel: [{ name: 'Shop', value: 2500 }], sales_by_channel_total: 2500 })
         expect(state(w).skuTotalCompact).toBe('EGP 1.5M')
         expect(state(w).channelTotalCompact).toBe('EGP 2.5K')
     })

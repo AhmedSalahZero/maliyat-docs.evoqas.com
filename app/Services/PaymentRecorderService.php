@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Installment;
 use App\Models\Payment;
 use App\Support\FinancialRules;
 use Illuminate\Database\Eloquent\Model;
@@ -85,7 +86,8 @@ class PaymentRecorderService
 
     /**
      * Spread what a record owes now over its existing installments,
-     * keeping their number and due dates (audit F4). Called after an
+     * keeping their number and due dates (audit F4), then set the
+     * record's own due date from them. Called after an
      * edit or a return changes the total; without it the schedule
      * still added up to the original total. A record with no
      * installments is left alone.
@@ -111,6 +113,67 @@ class PaymentRecorderService
                 $installment->update(['amount' => $amount]);
             }
         }
+
+        $this->syncDueDate($payable);
+    }
+
+    /**
+     * A record paid in installments is due when its first installment
+     * that is not fully covered yet is due. Called after every payment,
+     * return or edit, so a customer who paid the first installment is no
+     * longer shown as late on it. A record with no installments keeps its
+     * own due date.
+     */
+    public function syncDueDate(?Model $payable): void
+    {
+        $open = $payable ? $this->openInstallment($payable) : null;
+
+        if ($open && $payable->due_date?->toDateString() !== $open->due_date->toDateString()) {
+            $payable->update(['due_date' => $open->due_date->toDateString()]);
+        }
+    }
+
+    /** The same, for the record a payment belongs to (a standalone one has none). */
+    public function syncDueDateFor(Payment $payment): void
+    {
+        $this->syncDueDate($payment->payable_type ? $payment->payable()->first() : null);
+    }
+
+    /**
+     * Keep a due date typed on the edit form on the installment it
+     * belongs to, the one that is open now. Must run before the edit is
+     * saved: the amounts and the payments still say which one that is.
+     */
+    public function moveOpenInstallment(Model $payable, ?string $dueDate): void
+    {
+        if ($dueDate !== null && $dueDate !== $payable->due_date?->toDateString()) {
+            $this->openInstallment($payable)?->update(['due_date' => $dueDate]);
+        }
+    }
+
+    /**
+     * The first installment the payments do not cover, or the last one
+     * when all are paid. Null for a record with no installments.
+     */
+    public function openInstallment(Model $payable): ?Installment
+    {
+        if (! method_exists($payable, 'installments')) {
+            return null;
+        }
+
+        $installments = $payable->installments()->orderBy('sequence')->get();
+        $paid    = round((float) $payable->payments()->sum('amount'), 2);
+        $covered = 0.0;
+
+        foreach ($installments as $installment) {
+            $covered = round($covered + (float) $installment->amount, 2);
+
+            if ($covered - $paid > FinancialRules::AMOUNT_TOLERANCE) {
+                return $installment;
+            }
+        }
+
+        return $installments->last();
     }
 
     /**

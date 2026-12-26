@@ -55,7 +55,7 @@ export const inertiaMock = {
         patch: vi.fn(), put: vi.fn(), delete: vi.fn(), reload: vi.fn(),
         visit: vi.fn(), get: vi.fn(), post: vi.fn(), on: vi.fn(() => () => {}),
     },
-    usePage: () => ({ props: pageProps, url: '/' }),
+    usePage: () => ({ props: pageProps, url: '/', component: pageProps.__component }),
     useForm: (data) => {
         const initial = JSON.parse(JSON.stringify(data))
         let transformer = (d) => d

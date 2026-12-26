@@ -58,6 +58,7 @@ return [
         'amount'                => 'amount',
         'amount_now'            => 'amount paid now',
         'qty'                   => 'quantity',
+        'useful_life_years'     => 'useful life',
         'qty_produced'          => 'quantity produced',
         'unit_price'            => 'unit price',
         'labor_cost'            => 'labour cost',

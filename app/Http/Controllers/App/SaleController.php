@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\App\StoreSaleRequest;
 use App\Http\Requests\App\UpdateSaleRequest;
 use App\Models\Customer;
+use App\Models\InventoryStockLedger;
 use App\Models\Item;
 use App\Models\PaymentChannel;
 use App\Models\Sale;
@@ -68,6 +69,7 @@ class SaleController extends Controller
         SalesChannel::seedDefaults(auth()->user()->company_id);
 
         $sales = Sale::query()
+            ->withExists('installments')
             ->with(['customer:id,name', 'salesChannel:id,name,name_ar', 'lines.item:id,name', 'lines.returnLines:id,sale_line_id,qty', 'returns:id,sale_id,date,amount,refund_amount,refund_method', 'payments'])
             ->latest('date')
             ->latest('id')
@@ -76,6 +78,7 @@ class SaleController extends Controller
                 'id'          => $sale->id,
                 'date'        => $sale->date->toDateString(),
                 'due_date'    => $sale->due_date?->toDateString(),
+                'has_installments' => (bool) $sale->installments_exists,
                 'customer_id' => $sale->customer_id,
                 'customer'    => $sale->customer?->name,
                 'sales_channel_id' => $sale->sales_channel_id,
@@ -139,7 +142,20 @@ class SaleController extends Controller
             // used unit pair (e.g. "Carton" = 10 "kg") — is what lets
             // the Sales form offer a unit choice per line at all; see
             // Sales/Index.vue's saleUnitOptions().
-            'items'          => Item::query()->whereIn('type', ['trading', 'product'])->orderBy('name')->get(['id', 'name', 'uom', 'qty_per_uom', 'base_unit_name']),
+            // average_cost is what a piece costs today: the form warns when
+            // a line sells it for less.
+            'items'          => Item::query()->whereIn('type', ['trading', 'product'])->orderBy('name')
+                ->select(['id', 'name', 'uom', 'qty_per_uom', 'base_unit_name'])
+                ->addSelect(['average_cost' => InventoryStockLedger::query()
+                    ->select('average_cost')
+                    ->whereColumn('item_id', 'items.id')
+                    ->orderByDesc('date')
+                    ->limit(1)])
+                ->get()
+                ->map(fn (Item $item) => [
+                    ...$item->only(['id', 'name', 'uom', 'qty_per_uom', 'base_unit_name']),
+                    'average_cost' => $item->average_cost === null ? null : (float) $item->average_cost,
+                ]),
             'paymentChannels'=> PaymentChannel::query()->orderBy('name')->get(['id', 'name']),
             'salesChannels'  => SalesChannel::query()->orderBy('id')->get(['id', 'name', 'name_ar']),
             // The channel a new sale starts on — by id, never by name
@@ -312,6 +328,7 @@ class SaleController extends Controller
             // previously-posted Cost of Goods Sold entry (it shares
             // source = this sale) — re-posted below against the new
             // line quantities, same as the invoice entry itself.
+            $this->paymentRecorder->moveOpenInstallment($sale, $data['due_date'] ?? null);
             $this->journal->reverseEntriesFor($sale);
 
             $sale->update([

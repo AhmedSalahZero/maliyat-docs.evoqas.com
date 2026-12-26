@@ -24,7 +24,8 @@ use Illuminate\Support\Facades\DB;
 //
 //    - One pool of quantity + value per item, recalculated one
 //      calendar day at a time: that day's inbound stock (purchases,
-//      production output) is added and the average recalculated
+//      production output) is added, goods sent back to a supplier
+//      that day are taken out, and the average is recalculated
 //      BEFORE that day's outbound stock (sales, production
 //      material consumption) is priced at it.
 //    - Sold/consumed stock actually leaves the pool — unlike
@@ -53,8 +54,11 @@ use Illuminate\Support\Facades\DB;
 //    - A PURCHASE RETURN is outbound stock on the return date,
 //      valued at the original purchase price (fixed, stored on the
 //      return line, as its line total — the same figure the ledger
-//      credits to Inventory). The pool's average is then recomputed from what
-//      is left.
+//      credits to Inventory). It leaves BEFORE that day's average is
+//      worked out (decision 2026-12-25), so goods that are no longer
+//      in stock do not weigh on the cost of that day's sales. When it
+//      would leave no quantity or no value to average, the average
+//      before the return is used instead.
 //
 //  Entry point for every caller: onItemMovementChanged(). Everything
 //  else here is a private step of that one operation.
@@ -253,15 +257,22 @@ class MovingAverageCostingService
             $availableQty   = round($dayBeginningQty + $qtyIn, self::QTY_DECIMALS);
             $availableValue = round($dayBeginningValue + $valueIn, 2);
 
+            // Goods sent back to a supplier today leave at the price they
+            // were bought at, before the day is averaged. The line's own
+            // value is the figure credited to Inventory in the ledger.
+            $dayPurchaseReturnLines = $purchaseReturnLines->filter(fn (PurchaseReturnLine $l) => $l->purchaseReturn->date->toDateString() === $date);
+            $supplierQtyOut   = round((float) $dayPurchaseReturnLines->sum(fn (PurchaseReturnLine $l) => $l->baseQty()), self::QTY_DECIMALS);
+            $supplierValueOut = round((float) $dayPurchaseReturnLines->sum(fn (PurchaseReturnLine $l) => (float) $l->line_total), 2);
+
+            $dayAverage = $this->dayAverage($availableQty, $availableValue, $supplierQtyOut, $supplierValueOut);
+
             // Returns of a sale made TODAY: valued at today's average
             // as it stands without them. Putting stock back at exactly
             // the average leaves the average unchanged — and that is
             // the cost today's sale line gets, so the two cancel.
             if ($sameDayReturnLines->isNotEmpty()) {
-                $baseAverage = $availableQty > 0 ? max(0.0, round($availableValue / $availableQty, 4)) : null;
-
                 foreach ($sameDayReturnLines as $line) {
-                    $cost = $baseAverage ?? $this->originalSaleCost($line, $outboundSaleLines);
+                    $cost = $dayAverage ?? $this->originalSaleCost($line, $outboundSaleLines);
                     $this->stampReturnCost($line, $cost, $affectedSaleReturnIds);
                     $qtyIn   += $line->baseQty();
                     $valueIn += self::lineCost($line->baseQty(), $cost);
@@ -273,11 +284,12 @@ class MovingAverageCostingService
             // No stock available to average — an item never bought/
             // produced yet still shouldn't block a sale (same
             // "treated as free" fallback the app already used
-            // before this engine existed). Never negative: a pool
-            // left with stock but no value (a purchase return taken
-            // out at a price above the remaining average) costs
-            // nothing rather than a negative amount.
-            $averageCost = $availableQty > 0 ? max(0.0, round($availableValue / $availableQty, 4)) : 0.0;
+            // before this engine existed). Worked out again after the
+            // same-day returns only for a day that had no stock without
+            // them.
+            $averageCost = $dayAverage
+                ?? $this->dayAverage($availableQty, $availableValue, $supplierQtyOut, $supplierValueOut)
+                ?? 0.0;
 
             $daySaleLines = $outboundSaleLines->filter(fn (SaleLine $l) => $l->sale->date->toDateString() === $date);
             $dayMaterialLines = $outboundMaterialLines->filter(fn (ProductionOrderMaterialLine $l) => $l->productionOrder->date->toDateString() === $date);
@@ -286,12 +298,10 @@ class MovingAverageCostingService
             // invoiced in (e.g. Carton) — baseQty() converts it to
             // base units before it can be weighed against the pool,
             // same as an inbound purchase line already does.
-            $dayPurchaseReturnLines = $purchaseReturnLines->filter(fn (PurchaseReturnLine $l) => $l->purchaseReturn->date->toDateString() === $date);
-
             $qtyOut = round(
                 (float) $daySaleLines->sum(fn (SaleLine $l) => $l->baseQty())
                 + (float) $dayMaterialLines->sum('qty')
-                + (float) $dayPurchaseReturnLines->sum(fn (PurchaseReturnLine $l) => $l->baseQty()),
+                + $supplierQtyOut,
                 self::QTY_DECIMALS
             );
 
@@ -330,16 +340,7 @@ class MovingAverageCostingService
                 $valueOut += $lineTotal;
             }
 
-            // Goods sent back to a supplier leave at the price they were
-            // bought at (stored on the return line), not at the average.
-            foreach ($dayPurchaseReturnLines as $line) {
-                // The line's own value (the same figure credited to
-                // Inventory in the ledger), so stock value and ledger agree
-                // to the cent whatever the quantity.
-                $valueOut += (float) $line->line_total;
-            }
-
-            $valueOut = round($valueOut, 2);
+            $valueOut = round($valueOut + $supplierValueOut, 2);
 
             $endingQty   = round($availableQty - $qtyOut, self::QTY_DECIMALS);
             $endingValue = round($availableValue - $valueOut, 2);
@@ -368,6 +369,26 @@ class MovingAverageCostingService
             'affected_sale_return_ids' => $affectedSaleReturnIds->unique()->values()->all(),
             'affected_production_order_ids' => $affectedProductionOrderIds->unique()->values()->all(),
         ];
+    }
+
+    /**
+     * One day's average cost: what is in stock once the goods sent back
+     * to a supplier that day have left. A return bought dearer than the
+     * average can leave no quantity, or no value for the quantity that is
+     * left; the average before the return is used then, so that day's
+     * sales are not costed at zero. Never negative. Null when there is no
+     * stock to average at all.
+     */
+    private function dayAverage(float $qty, float $value, float $supplierQtyOut, float $supplierValueOut): ?float
+    {
+        $qtyLeft   = round($qty - $supplierQtyOut, self::QTY_DECIMALS);
+        $valueLeft = round($value - $supplierValueOut, 2);
+
+        if ($qtyLeft > 0 && $valueLeft > 0) {
+            return round($valueLeft / $qtyLeft, 4);
+        }
+
+        return $qty > 0 ? max(0.0, round($value / $qty, 4)) : null;
     }
 
     /**

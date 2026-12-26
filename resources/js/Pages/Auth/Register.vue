@@ -174,7 +174,7 @@ onMounted(() => {
                 </li>
             </ul>
             <p class="ip-login__tagline">
-                {{ locale === 'ar' ? '٦٠ يوماً مجاناً — بدون بطاقة ائتمان' : '60 days free — no card required' }}
+                {{ locale === 'ar' ? '60 يوماً مجاناً — بدون بطاقة ائتمان' : '60 days free — no card required' }}
             </p>
         </div>
 

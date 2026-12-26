@@ -30,7 +30,7 @@ import RenameModal from '@/Components/App/RenameModal.vue';
 import { useAppTranslations } from '@/composables/useAppTranslations';
 import { useMoneyFormat } from '@/composables/useMoneyFormat';
 import { todayIso, addDaysIso } from '@/Utils/date';
-import { scrollToForm } from '@/composables/useScrollToForm';
+import { scrollToForm, scrollToProblem } from '@/composables/useScrollToForm';
 import { usePermissions } from '@/composables/usePermissions';
 
 const props = defineProps({
@@ -41,11 +41,12 @@ const props = defineProps({
 });
 
 const page = usePage();
-const { t, locale } = useAppTranslations();
+const { t, locale, localName } = useAppTranslations();
 
 // The form card, so pressing Edit can bring the FORM into view
 // rather than the top of the document — see useScrollToForm.
 const formCard = ref(null);
+const saveProblems = ref(null);
 
 // Delete is company-admin only — mirrors Controller::authorizeDelete().
 const { canDelete } = usePermissions();
@@ -79,6 +80,7 @@ const defaultFormState = () => ({
     date: todayIso(),
     qty: 1,
     unit_price: null,
+    useful_life_years: null,
     mode: 'now',
     method: 'cash',
     payment_channel_id: null,
@@ -100,12 +102,24 @@ const total = computed(() => r2((Number(form.qty) || 0) * (Number(form.unit_pric
 // Fields that have their own message under them. Any OTHER problem the
 // server reports is shown above the Save button, so a refused save is
 // never silent.
-const shownErrorKeys = ['date', 'vendor_id', 'category_id', 'name', 'unit_price', 'amount_now', 'due_date'];
+const shownErrorKeys = ['date', 'vendor_id', 'category_id', 'name', 'unit_price', 'useful_life_years', 'amount_now', 'due_date'];
 const otherErrors = computed(() =>
     [...new Set(Object.entries(form.errors)
         .filter(([key]) => !shownErrorKeys.includes(key))
         .map(([, message]) => message))]
 );
+
+// A new type brings its own usual life; the user can change it.
+function onCategoryChange(categoryId) {
+    form.category_id = categoryId;
+    form.useful_life_years = selectedCategory.value?.default_useful_life_years ?? null;
+}
+
+// The same figure the server posts every month (monthlyDepreciationAmount()).
+const monthlyDepreciation = computed(() => {
+    const years = Number(form.useful_life_years) || 0;
+    return years > 0 ? r2(total.value / (years * 12)) : 0;
+});
 
 const installmentSchedule = computed(() => {
     if (form.mode !== 'installment' || total.value <= 0) return [];
@@ -140,7 +154,7 @@ async function createCategory(name) {
     try {
         const { data } = await axios.post(route('app.categories.store'), { name, kind: 'equipment' }, { headers: { Accept: 'application/json' } });
         categoryList.value.push(data);
-        form.category_id = data.id;
+        onCategoryChange(data.id);
     } finally {
         creatingCategory.value = false;
     }
@@ -171,6 +185,11 @@ async function saveRename(newName) {
             const idx = vendorList.value.findIndex((v) => v.id === data.id);
             if (idx !== -1) vendorList.value[idx] = data;
         } else if (renameTarget.value === 'category' && selectedCategory.value) {
+            // Saved unchanged: nothing to rename, and the other language stays.
+            if (newName === localName(selectedCategory.value.name, selectedCategory.value.name_ar)) {
+                renameTarget.value = null;
+                return;
+            }
             const { data } = await axios.patch(route('app.categories.update', selectedCategory.value.id), { name: newName }, { headers: { Accept: 'application/json' } });
             const idx = categoryList.value.findIndex((c) => c.id === data.id);
             if (idx !== -1) categoryList.value[idx] = data;
@@ -187,7 +206,15 @@ async function saveRename(newName) {
 watch(() => props.purchases.data, (rows) => {
     if (!editingPurchase.value) return;
     const fresh = rows.find((row) => row.id === editingPurchase.value.id);
-    if (fresh) editingPurchase.value = fresh;
+    if (!fresh) return;
+
+    // A payment recorded in the panel below moves the due date to the next
+    // installment. A date typed before that stays only when it is later than
+    // the new one: an earlier date was about the installment just paid.
+    const before = editingPurchase.value.due_date ?? null;
+    const now = fresh.due_date ?? null;
+    if (form.due_date === before || (now !== before && !(form.due_date > now))) form.due_date = now;
+    editingPurchase.value = fresh;
 });
 
 function startEdit(purchase) {
@@ -198,6 +225,7 @@ function startEdit(purchase) {
     form.date = purchase.date;
     form.qty = purchase.qty;
     form.unit_price = purchase.unit_price;
+    form.useful_life_years = purchase.useful_life_years;
     form.due_date = editingPurchase.value?.due_date ?? null;
     form.clearErrors();
     scrollToForm(formCard);
@@ -227,6 +255,7 @@ function submitCreate() {
     form.post(route('app.equipment-purchases.store'), {
         preserveScroll: true,
         onSuccess: () => Object.assign(form, defaultFormState()),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -238,10 +267,17 @@ function doSubmitEdit(id) {
         date: data.date,
         qty: data.qty,
         unit_price: data.unit_price,
-            due_date: data.due_date || null,
+        useful_life_years: data.useful_life_years || null,
+        // Only a date the user changed: a payment recorded on another screen
+        // since the form was opened has already moved the stored one. One that
+        // is now before the record's own date is sent, to be refused.
+        ...(data.due_date === (editingPurchase.value?.due_date ?? null) && !(data.due_date && data.date > data.due_date)
+            ? {}
+            : { due_date: data.due_date || null }),
     })).put(route('app.equipment-purchases.update', id), {
         preserveScroll: true,
         onSuccess: () => cancelEdit(),
+        onError: () => scrollToProblem(saveProblems, formCard),
     });
 }
 
@@ -322,7 +358,8 @@ function onConfirmDialogConfirm() {
                 <div class="field" style="flex: 0 0 auto;">
                     <label>{{ t('typeLbl') }}</label>
                     <span style="display: inline-flex; align-items: center; gap: 4px;">
-                        <ComboSelect v-model="form.category_id" :options="categoryList" :creating="creatingCategory"
+                        <ComboSelect :model-value="form.category_id" :options="categoryList" :creating="creatingCategory"
+                                     @update:model-value="onCategoryChange"
                                      :placeholder="t('selectPlaceholder')" :add-new-label="t('addNewCategory')" :inline="false" @create="createCategory" />
                         <button v-if="selectedCategory" type="button" class="inline-icon-btn" :title="t('renameTitle')" :aria-label="t('renameTitle')" @click="renameTarget = 'category'">
                             <AppIcon name="pencil" />
@@ -348,6 +385,13 @@ function onConfirmDialogConfirm() {
 
             <div style="margin-top: 10px; font-weight: 600; font-size: 17px; color: var(--color-primary-dark);">
                 {{ t('totalInclVatLbl') }}: <span class="mono">{{ currency }} {{ money(total) }}</span>
+            </div>
+
+            <div class="field useful-life" style="margin-top: 14px;">
+                <label for="equipment-useful-life">{{ t('usefulLifeLbl') }}</label>
+                <input id="equipment-useful-life" v-model.number="form.useful_life_years" type="number" class="form-input" min="1" max="100" step="1" style="width: 8rem; min-width: 0;">
+                <div v-if="monthlyDepreciation > 0" class="form-hint">{{ t('monthlyDepreciationText', { amount: `${currency} ${money(monthlyDepreciation)}` }) }}</div>
+                <div v-if="form.errors.useful_life_years" class="form-error">{{ form.errors.useful_life_years }}</div>
             </div>
 
             <div v-if="!editingPurchase" class="paymode-block">
@@ -403,7 +447,7 @@ function onConfirmDialogConfirm() {
                 <div class="field">
                     <label for="edit-due-date">{{ t('dueDateLbl') }}</label>
                     <input id="edit-due-date" v-model="form.due_date" type="date" class="inp-date" style="width: 15rem;">
-                    <p class="form-hint">{{ t('dueDateNoneHint') }}</p>
+                    <p v-if="!editingPurchase.has_installments" class="form-hint">{{ t('dueDateNoneHint') }}</p>
                 </div>
             </div>
             <div v-if="form.errors.due_date" class="form-error">{{ form.errors.due_date }}</div>
@@ -426,7 +470,7 @@ function onConfirmDialogConfirm() {
                 @create-channel="createChannel"
             />
 
-            <div v-if="otherErrors.length" class="alert warning" style="margin-top: 12px;">
+            <div v-if="otherErrors.length" ref="saveProblems" class="alert warning" style="margin-top: 12px;">
                 <div v-for="message in otherErrors" :key="message">{{ message }}</div>
             </div>
 
@@ -449,7 +493,7 @@ function onConfirmDialogConfirm() {
                     <div>
                         <div class="who">{{ purchase.name }}</div>
                         <div class="meta">
-                            {{ purchase.vendor }} · {{ purchase.category }} · {{ purchase.date }} ·
+                            {{ purchase.vendor }} · {{ localName(purchase.category, purchase.category_ar) }} · {{ purchase.date }} ·
                             <span :class="purchase.is_paid ? 'text-success' : 'text-warning'">
                                 {{ t('paidLbl') }} {{ currency }} {{ money(purchase.paid_amount) }} / {{ currency }} {{ money(purchase.amount) }}
                             </span>
@@ -485,7 +529,7 @@ function onConfirmDialogConfirm() {
         <RenameModal
             :open="renameTarget !== null"
             :title="renameTarget === 'vendor' ? t('renameVendorTitle') : t('renameCategoryTitle')"
-            :current-name="(renameTarget === 'vendor' ? selectedVendor?.name : selectedCategory?.name) ?? ''"
+            :current-name="(renameTarget === 'vendor' ? selectedVendor?.name : localName(selectedCategory?.name, selectedCategory?.name_ar)) ?? ''"
             :saving="renaming"
             @save="saveRename"
             @update:open="(val) => { if (!val) renameTarget = null; }"

@@ -31,7 +31,7 @@ class RunDepreciation extends Command
 {
     protected $signature = 'depreciation:run';
 
-    protected $description = 'Post straight-line monthly depreciation for every equipment/vehicle purchase still within its useful life (invisible backend accounting only)';
+    protected $description = 'Post straight-line monthly depreciation for every equipment/vehicle purchase still within its useful life';
 
     public function __construct(
         private readonly DepreciationService $depreciation,
